@@ -3152,7 +3152,7 @@ svg {
 
 .product-dialog {
   width: min(1180px, calc(100vw - 32px));
-  max-height: min(820px, calc(100vh - 32px));
+  max-height: calc(100dvh - 32px);
   overflow: auto;
   padding: 0;
   color: var(--ink);
@@ -3160,6 +3160,11 @@ svg {
   border: 0;
   border-radius: var(--radius-xl);
   box-shadow: 0 40px 100px rgba(9, 25, 17, 0.38);
+  scrollbar-width: none;
+}
+
+.product-dialog::-webkit-scrollbar {
+  display: none;
 }
 
 .product-dialog::backdrop {
@@ -3315,9 +3320,10 @@ svg {
 .product-modal__content h2 {
   max-width: 520px;
   margin: 12px 0 0;
-  font-size: clamp(38px, 4vw, 58px);
+  font-size: clamp(38px, 3.6vw, 54px);
   letter-spacing: -0.055em;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .product-modal__material {
@@ -7877,7 +7883,7 @@ svg {
 
   .product-dialog {
     width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     border-radius: 22px;
   }
 
@@ -7905,6 +7911,7 @@ svg {
 
   .product-modal__content h2 {
     font-size: clamp(36px, 11vw, 50px);
+    white-space: normal;
   }
 
   .product-modal__rules,
@@ -9221,12 +9228,12 @@ svg {
 
 .cart-stack-panel {
   display: grid;
-  grid-template-columns: minmax(270px, .72fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(300px, .76fr) minmax(260px, 1fr);
   align-items: center;
-  gap: 34px;
-  min-height: 230px;
+  gap: 42px;
+  min-height: 250px;
   margin-bottom: 18px;
-  padding: 28px 34px;
+  padding: 34px 42px;
   overflow: hidden;
   color: var(--white);
   background: var(--pine);
@@ -9239,15 +9246,38 @@ svg {
 
 .cart-stack {
   position: relative;
-  min-height: 168px;
+  min-height: 180px;
+  isolation: isolate;
+  perspective: 700px;
+}
+
+.cart-stack::before {
+  position: absolute;
+  right: 9%;
+  bottom: 7px;
+  left: 9%;
+  height: 1px;
+  content: '';
+  background: rgba(235, 220, 194, .24);
 }
 
 .cart-stack__box {
   position: absolute;
-  right: 50%;
-  bottom: calc(var(--stack-index) * 19px);
+  z-index: calc(var(--stack-index) + 1);
+  bottom: calc(18px + var(--stack-index) * 29px);
+  left: 50%;
   width: var(--stack-width);
-  height: 56px;
+  height: 48px;
+  filter: drop-shadow(0 12px 12px rgba(4, 18, 12, .22));
+  transform: translateX(-50%) translateX(calc((var(--stack-index) - 2) * 5px));
+  transform-style: preserve-3d;
+  animation: cartStackIn 620ms calc(var(--stack-index) * 90ms) cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.cart-stack__front {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
@@ -9256,13 +9286,34 @@ svg {
   color: var(--pine);
   background: var(--paper);
   border: 1px solid var(--gold);
-  border-radius: 8px 14px 10px 8px;
-  box-shadow: 12px -8px 0 -1px var(--pine), 12px -8px 0 var(--gold), 0 16px 25px rgba(4, 18, 12, .18);
-  transform: translateX(50%) translateX(calc((var(--stack-index) - 2) * 5px));
-  animation: cartStackIn 620ms calc(var(--stack-index) * 75ms) cubic-bezier(.22, 1, .36, 1) both;
+  border-radius: 5px 5px 9px 9px;
 }
 
-.cart-stack__box i {
+.cart-stack__lid {
+  position: absolute;
+  z-index: 1;
+  top: -20px;
+  right: 0;
+  left: 13px;
+  height: 21px;
+  background: #9faf9f;
+  border: 1px solid var(--gold);
+  clip-path: polygon(10% 0, 100% 0, 91% 100%, 0 100%);
+}
+
+.cart-stack__side {
+  position: absolute;
+  z-index: 3;
+  top: -14px;
+  right: -22px;
+  width: 23px;
+  height: 62px;
+  background: var(--gold-light);
+  border: 1px solid var(--gold);
+  clip-path: polygon(0 23%, 100% 0, 100% 76%, 0 100%);
+}
+
+.cart-stack__front i {
   color: var(--brown);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9px;
@@ -9270,7 +9321,7 @@ svg {
   font-weight: 850;
 }
 
-.cart-stack__box b {
+.cart-stack__front b {
   overflow: hidden;
   font-size: 10px;
   text-overflow: ellipsis;
@@ -9590,8 +9641,8 @@ svg {
 }
 
 @keyframes cartStackIn {
-  from { opacity: 0; transform: translateX(50%) translateY(-30px) rotate(-3deg); }
-  to { opacity: 1; transform: translateX(50%) translateX(calc((var(--stack-index) - 2) * 5px)); }
+  from { opacity: 0; transform: translateX(-50%) translateY(-28px) rotate(-3deg) scale(.94); }
+  to { opacity: 1; transform: translateX(-50%) translateX(calc((var(--stack-index) - 2) * 5px)); }
 }
 
 @keyframes statusPulse {

@@ -747,12 +747,16 @@
     <div class="cart-stack-panel">
       <div class="cart-stack" aria-hidden="true">${t.slice(0,6).map((a,n)=>{const s=M().find(d=>d.id===a.productId);if(!s)return"";const i=Math.cbrt(Dt(s)),r=Math.max(148,Math.min(238,132+i*.72));return`
         <span class="cart-stack__box" style="--stack-index:${n};--stack-width:${Math.round(r)}px">
-          <i>№${o(s.number)}</i>
-          <b>${A(s.dimensions)}</b>
+          <span class="cart-stack__lid"></span>
+          <span class="cart-stack__front">
+            <i>№${o(s.number)}</i>
+            <b>${A(s.dimensions)}</b>
+          </span>
+          <span class="cart-stack__side"></span>
         </span>
       `}).join("")}</div>
       <div class="cart-stack-panel__copy">
-        <span class="technical-label">Ваш комплект</span>
+        <span class="technical-label">У кошику</span>
         <strong>${Ht(t.length)}</strong>
         <p>Кожен розмір рахується окремо, а заявка оформлюється одна.</p>
       </div>

@@ -1837,8 +1837,12 @@ function cartStackMarkup(storedCart: CartItem[]): string {
       const width = Math.max(148, Math.min(238, 132 + volume * 0.72));
       return `
         <span class="cart-stack__box" style="--stack-index:${index};--stack-width:${Math.round(width)}px">
-          <i>№${escapeHtml(product.number)}</i>
-          <b>${dimensionText(product.dimensions)}</b>
+          <span class="cart-stack__lid"></span>
+          <span class="cart-stack__front">
+            <i>№${escapeHtml(product.number)}</i>
+            <b>${dimensionText(product.dimensions)}</b>
+          </span>
+          <span class="cart-stack__side"></span>
         </span>
       `;
     })
@@ -1847,7 +1851,7 @@ function cartStackMarkup(storedCart: CartItem[]): string {
     <div class="cart-stack-panel">
       <div class="cart-stack" aria-hidden="true">${stack}</div>
       <div class="cart-stack-panel__copy">
-        <span class="technical-label">Ваш комплект</span>
+        <span class="technical-label">У кошику</span>
         <strong>${positionLabel(storedCart.length)}</strong>
         <p>Кожен розмір рахується окремо, а заявка оформлюється одна.</p>
       </div>
