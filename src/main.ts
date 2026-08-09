@@ -191,6 +191,7 @@ let catalogExpanded = false;
 let fitDimensions: Dimensions | null = hasRestoredDimensions ? restoredDimensions : null;
 let fitMargin: FitMargin = restoredMargin === 5 || restoredMargin === 10 ? restoredMargin : 0;
 let catalogTimer: number | undefined;
+let catalogHasRendered = false;
 let activeProductDialogId: string | null = null;
 let adminProductSearch = '';
 let adminProductVisibility: ProductVisibility = 'all';
@@ -681,7 +682,18 @@ function storefrontTemplate(): string {
       <section class="hero section">
         <div class="hero__content reveal">
           <p class="eyebrow"><span></span> Розмір → тираж → ціна</p>
-          <h1>Коробки за розміром.<br /><em>Ціна — одразу.</em></h1>
+          <div class="hero-title-stage">
+            <span class="hero-title-stage__corner hero-title-stage__corner--tl" aria-hidden="true"></span>
+            <span class="hero-title-stage__corner hero-title-stage__corner--tr" aria-hidden="true"></span>
+            <span class="hero-title-stage__corner hero-title-stage__corner--bl" aria-hidden="true"></span>
+            <span class="hero-title-stage__corner hero-title-stage__corner--br" aria-hidden="true"></span>
+            <svg class="hero-title-stage__drawing" viewBox="0 0 720 238" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M34 54 154 10h476l56 34v146l-122 38H86L34 190Z" />
+              <path d="m34 54 52 34h478l122-44M86 88v140m478-140v140" />
+              <path class="hero-title-stage__measure" d="M86 18h478M86 10v16m478-16v16M12 54v136M4 54h16m-16 136h16" />
+            </svg>
+            <h1>Коробки за розміром.<br /><em>Ціна — одразу.</em></h1>
+          </div>
           <p class="hero__lead">
             Без категорій «для взуття» чи «для техніки». Оберіть внутрішній розмір,
             вкажіть кількість — калькулятор порахує весь тираж до 50&nbsp;000 штук.
@@ -779,13 +791,26 @@ function storefrontTemplate(): string {
             <div class="saved-measurements" id="saved-measurements"${savedMeasurements().length ? '' : ' hidden'}>${savedMeasurementsMarkup()}</div>
           </form>
           <div class="fit-panel__drawing">
-            <div class="fit-object">
-              <span>ваш предмет</span>
-              <i class="fit-object__length">Д</i>
-              <i class="fit-object__width">Ш</i>
-              <i class="fit-object__height">В</i>
+            <div class="fold-lab" id="fold-lab">
+              <div class="fold-lab__head">
+                <span class="technical-label">Розгортка → коробка</span>
+                <strong id="fold-lab-size">${dimensionText(fitDimensions ?? { length: 170, width: 110, height: 45 })}</strong>
+              </div>
+              <div class="fold-stage" aria-hidden="true">
+                <div class="fold-box" id="fold-box">
+                  <span class="fold-box__panel fold-box__panel--base"><i>ваш предмет</i></span>
+                  <span class="fold-box__panel fold-box__panel--top"></span>
+                  <span class="fold-box__panel fold-box__panel--right"></span>
+                  <span class="fold-box__panel fold-box__panel--bottom"></span>
+                  <span class="fold-box__panel fold-box__panel--left"></span>
+                  <span class="fold-box__panel fold-box__panel--lid"></span>
+                </div>
+              </div>
+              <div class="fold-lab__state">
+                <span aria-hidden="true"></span>
+                <p id="fold-lab-state">Змініть будь-який розмір — розгортка плавно складеться.</p>
+              </div>
             </div>
-            <p>Порівнюємо всі три сторони, а не назву товару.</p>
           </div>
         </div>
       </section>
@@ -1275,7 +1300,7 @@ function productCard(product: Product): string {
       <div class="product-card__prices">
         ${
           partner !== null
-            ? `<div class="partner-price"><span>Ваша персональна</span><strong>${formatMoney(partner)}<small>/шт.</small></strong></div>`
+            ? `<div class="partner-price"><span>Твоя ціна</span><strong>${formatMoney(partner)}<small>/шт.</small></strong></div>`
             : `
               <div><span>1–999 шт.</span><strong>${formatMoney(retail)}</strong></div>
               <div><span>від 1000 шт.</span><strong>${formatMoney(wholesale)}</strong></div>
@@ -1442,6 +1467,48 @@ function nearestProducts(): Product[] {
     .map(({ product }) => product);
 }
 
+function replaceCatalogMarkup(markup: string): void {
+  if (!productGrid) return;
+  const previousPositions = new Map<string, DOMRect>();
+  productGrid.querySelectorAll<HTMLElement>('[data-product-card]').forEach((card) => {
+    const id = card.dataset.productCard;
+    if (id) previousPositions.set(id, card.getBoundingClientRect());
+  });
+
+  productGrid.innerHTML = markup;
+  productGrid.classList.remove('is-filtering');
+  catalogHasRendered = true;
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cards = Array.from(productGrid.querySelectorAll<HTMLElement>('[data-product-card]'));
+  window.requestAnimationFrame(() => {
+    cards.forEach((card, index) => {
+      const previous = previousPositions.get(card.dataset.productCard ?? '');
+      const current = card.getBoundingClientRect();
+      if (previous) {
+        card.animate(
+          [
+            {
+              transform: `translate(${previous.left - current.left}px, ${previous.top - current.top}px) scale(0.985)`,
+              opacity: 0.72,
+            },
+            { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+          ],
+          { duration: 520, delay: index * 26, easing: 'cubic-bezier(.22,1,.36,1)' },
+        );
+      } else {
+        card.animate(
+          [
+            { transform: 'translateY(24px) scale(.97)', opacity: 0 },
+            { transform: 'translateY(0) scale(1)', opacity: 1 },
+          ],
+          { duration: 460, delay: 45 + index * 42, easing: 'cubic-bezier(.22,1,.36,1)' },
+        );
+      }
+    });
+  });
+}
+
 function renderCatalog(loading = false): void {
   if (!productGrid || !catalogCount) return;
   const more = document.querySelector<HTMLElement>('#catalog-more');
@@ -1449,10 +1516,14 @@ function renderCatalog(loading = false): void {
   if (loading) {
     catalogCount.textContent = 'Оновлюємо список…';
     if (more) more.hidden = true;
-    productGrid.innerHTML = Array.from(
-      { length: 6 },
-      () => '<div class="product-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>',
-    ).join('');
+    if (!catalogHasRendered) {
+      productGrid.innerHTML = Array.from(
+        { length: 6 },
+        () => '<div class="product-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>',
+      ).join('');
+    } else {
+      productGrid.classList.add('is-filtering');
+    }
     return;
   }
 
@@ -1461,7 +1532,7 @@ function renderCatalog(loading = false): void {
   catalogCount.textContent = `${result.length} із ${visibleProducts().length} розмірів${fitNote}`;
   if (!result.length) {
     const nearest = nearestProducts();
-    productGrid.innerHTML = `
+    replaceCatalogMarkup(`
       <div class="empty-state${nearest.length ? ' empty-state--nearest' : ''}">
         <div class="empty-state__box" aria-hidden="true"></div>
         <h3>Готового розміру немає.</h3>
@@ -1472,14 +1543,14 @@ function renderCatalog(loading = false): void {
         </div>
         ${nearest.length ? `<div class="nearest-results"><div class="nearest-results__head"><strong>Найближчі готові розміри</strong><span>Вони не відповідають обраному запасу</span></div><div class="nearest-results__grid">${nearest.map(productCard).join('')}</div></div>` : ''}
       </div>
-    `;
+    `);
     if (more) more.hidden = true;
     return;
   }
   const isMobile = window.matchMedia('(max-width: 680px)').matches;
   const canCollapse = isMobile && !catalogSearch.trim() && !fitDimensions && result.length > 4;
   const visibleResult = canCollapse && !catalogExpanded ? result.slice(0, 4) : result;
-  productGrid.innerHTML = visibleResult.map(productCard).join('');
+  replaceCatalogMarkup(visibleResult.map(productCard).join(''));
   if (more && moreButton) {
     more.hidden = !canCollapse;
     moreButton.textContent = catalogExpanded ? 'Згорнути каталог' : `Показати всі ${result.length} розмірів`;
@@ -1490,7 +1561,7 @@ function renderCatalog(loading = false): void {
 function queueCatalogRender(): void {
   window.clearTimeout(catalogTimer);
   renderCatalog(true);
-  catalogTimer = window.setTimeout(() => renderCatalog(false), 320);
+  catalogTimer = window.setTimeout(() => renderCatalog(false), catalogHasRendered ? 150 : 320);
 }
 
 function syncProductPickers(rebuildOptions = false): void {
@@ -1553,6 +1624,8 @@ function renderCalculator(): void {
   const calculatedUnit = unitPrice(product, selectedQuantity, account);
   const total = calculatedUnit * selectedQuantity;
   const tier = priceTypeLabel(selectedQuantity, account, product);
+  const hasPersonalPrice = personalUnitPrice(product, account) !== null;
+  const visibleTier = hasPersonalPrice ? 'Твоя ціна' : tier;
 
   syncProductPickers();
   document.querySelectorAll<HTMLInputElement>('#quantity-input, #hero-quantity-input, #modal-quantity-input').forEach((input) => {
@@ -1571,14 +1644,14 @@ function renderCalculator(): void {
   }
 
   const tierElement = document.querySelector<HTMLElement>('#calculator-tier');
-  if (tierElement) tierElement.textContent = tier;
+  if (tierElement) tierElement.textContent = visibleTier;
   const unitElement = document.querySelector<HTMLElement>('#calculator-unit-price');
   if (unitElement) unitElement.innerHTML = `${formatMoney(calculatedUnit)}<small>/ шт.</small>`;
   const totalElement = document.querySelector<HTMLElement>('#calculator-total');
   if (totalElement) totalElement.textContent = formatMoney(total);
 
   const heroTier = document.querySelector<HTMLElement>('#hero-price-label');
-  if (heroTier) heroTier.textContent = tier;
+  if (heroTier) heroTier.textContent = visibleTier;
   const heroTotal = document.querySelector<HTMLElement>('#hero-total');
   if (heroTotal) heroTotal.textContent = formatMoney(total);
   const heroUnit = document.querySelector<HTMLElement>('#hero-unit');
@@ -1586,10 +1659,22 @@ function renderCalculator(): void {
 
   const badge = document.querySelector<HTMLElement>('#account-price-badge');
   if (badge) {
-    const hasPersonalPrice = personalUnitPrice(product, account) !== null;
-    badge.textContent = hasPersonalPrice ? 'Персональна ціна активна' : 'Публічна ціна';
+    badge.textContent = hasPersonalPrice ? 'Твоя ціна' : 'Публічна ціна';
     badge.classList.toggle('is-partner', hasPersonalPrice);
   }
+
+  const priceSignature = `${product.id}:${hasPersonalPrice ? 'personal' : 'public'}`;
+  [document.querySelector<HTMLElement>('.calculation-result'), document.querySelector<HTMLElement>('.hero-calculator__result')]
+    .filter((element): element is HTMLElement => Boolean(element))
+    .forEach((element) => {
+      element.classList.toggle('is-personal-price', hasPersonalPrice);
+      if (element.dataset.priceSignature === priceSignature) return;
+      element.dataset.priceSignature = priceSignature;
+      if (!hasPersonalPrice || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      element.classList.remove('is-price-revealing');
+      void element.offsetWidth;
+      element.classList.add('is-price-revealing');
+    });
 
   const threshold = document.querySelector<HTMLElement>('#threshold-note');
   if (threshold) {
@@ -1626,8 +1711,69 @@ function setQuantity(value: number): void {
   renderCalculator();
 }
 
-function addToCart(productId: string, quantity: number): void {
-  if (!visibleProducts().some((product) => product.id === productId)) return;
+function updateFoldLab(folded = false): void {
+  const form = document.querySelector<HTMLFormElement>('#fit-form');
+  const foldBox = document.querySelector<HTMLElement>('#fold-box');
+  const size = document.querySelector<HTMLElement>('#fold-lab-size');
+  const state = document.querySelector<HTMLElement>('#fold-lab-state');
+  if (!form || !foldBox || !size || !state) return;
+  const data = new FormData(form);
+  const dimensions: Dimensions = {
+    length: Math.max(1, Number(data.get('length')) || 1),
+    width: Math.max(1, Number(data.get('width')) || 1),
+    height: Math.max(1, Number(data.get('height')) || 1),
+  };
+  const largest = Math.max(dimensions.length, dimensions.width, dimensions.height);
+  const scale = 178 / largest;
+  const panelLength = Math.max(112, Math.min(190, dimensions.length * scale));
+  const panelWidth = Math.max(68, Math.min(122, dimensions.width * scale));
+  const panelHeight = Math.max(34, Math.min(78, dimensions.height * scale));
+  foldBox.style.setProperty('--fold-length', `${panelLength}px`);
+  foldBox.style.setProperty('--fold-width', `${panelWidth}px`);
+  foldBox.style.setProperty('--fold-height', `${panelHeight}px`);
+  size.textContent = dimensionText(dimensions);
+  foldBox.classList.remove('is-folded');
+  if (folded) {
+    window.requestAnimationFrame(() => foldBox.classList.add('is-folded'));
+    state.textContent = `Складаємо коробку під ${dimensionText(dimensions)}.`;
+  } else {
+    state.textContent = 'Змініть будь-який розмір — розгортка плавно складеться.';
+  }
+}
+
+function animateCartAddition(origin: HTMLElement | null, product: Product): void {
+  const cartButton = document.querySelector<HTMLElement>('#cart-button');
+  if (!origin || !cartButton || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const originRect = origin.getBoundingClientRect();
+  const targetRect = cartButton.getBoundingClientRect();
+  const flight = document.createElement('div');
+  flight.className = 'cart-flight';
+  flight.setAttribute('aria-hidden', 'true');
+  flight.innerHTML = `<span class="cart-flight__lid"></span><span class="cart-flight__front">№${escapeHtml(product.number)}</span><span class="cart-flight__side"></span>`;
+  flight.style.left = `${originRect.left + originRect.width / 2 - 44}px`;
+  flight.style.top = `${originRect.top + originRect.height / 2 - 28}px`;
+  document.body.append(flight);
+
+  const deltaX = targetRect.left + targetRect.width / 2 - (originRect.left + originRect.width / 2);
+  const deltaY = targetRect.top + targetRect.height / 2 - (originRect.top + originRect.height / 2);
+  flight.classList.add('is-closing');
+  window.setTimeout(() => {
+    const animation = flight.animate(
+      [
+        { transform: 'translate(0, 0) scale(1) rotate(0deg)', opacity: 1 },
+        { transform: `translate(${deltaX * 0.28}px, ${deltaY * 0.2 - 34}px) scale(.78) rotate(-5deg)`, opacity: 1, offset: 0.34 },
+        { transform: `translate(${deltaX}px, ${deltaY}px) scale(.12) rotate(8deg)`, opacity: 0.25 },
+      ],
+      { duration: 720, easing: 'cubic-bezier(.55,.04,.18,1)', fill: 'forwards' },
+    );
+    animation.addEventListener('finish', () => flight.remove(), { once: true });
+  }, 180);
+}
+
+function addToCart(productId: string, quantity: number, origin: HTMLElement | null = null): void {
+  const product = visibleProducts().find((item) => item.id === productId);
+  if (!product) return;
+  animateCartAddition(origin, product);
   const storedCart = cartItems();
   const existing = storedCart.find((item) => item.productId === productId);
   if (existing) existing.quantity = clampQuantity(quantity);
@@ -1656,6 +1802,34 @@ function removeFromCart(productId: string): void {
     cartItems().filter((item) => item.productId !== productId),
   );
   renderCart();
+}
+
+function cartStackMarkup(storedCart: CartItem[]): string {
+  const stack = storedCart
+    .slice(0, 6)
+    .map((item, index) => {
+      const product = visibleProducts().find((candidate) => candidate.id === item.productId);
+      if (!product) return '';
+      const volume = Math.cbrt(productVolume(product));
+      const width = Math.max(148, Math.min(238, 132 + volume * 0.72));
+      return `
+        <span class="cart-stack__box" style="--stack-index:${index};--stack-width:${Math.round(width)}px">
+          <i>№${escapeHtml(product.number)}</i>
+          <b>${dimensionText(product.dimensions)}</b>
+        </span>
+      `;
+    })
+    .join('');
+  return `
+    <div class="cart-stack-panel">
+      <div class="cart-stack" aria-hidden="true">${stack}</div>
+      <div class="cart-stack-panel__copy">
+        <span class="technical-label">Ваш комплект</span>
+        <strong>${positionLabel(storedCart.length)}</strong>
+        <p>Кожен розмір рахується окремо, а заявка оформлюється одна.</p>
+      </div>
+    </div>
+  `;
 }
 
 function renderCart(): void {
@@ -1728,6 +1902,7 @@ function renderCart(): void {
     .join('');
 
   container.innerHTML = `
+    ${cartStackMarkup(storedCart)}
     <div class="cart-list">${itemsMarkup}</div>
     <div class="cart-summary__total">
       <span>${positionLabel(storedCart.length)}</span>
@@ -1886,6 +2061,7 @@ function accountPageContent(): string {
                                 )
                                 .join('')}
                             </div>
+                            ${orderProgressMarkup(order)}
                             <button class="account-order__repeat" type="button" data-repeat-order="${escapeHtml(order.id)}">Повторити замовлення</button>
                           </article>
                         `;
@@ -2236,7 +2412,7 @@ async function submitRequest(form: HTMLFormElement): Promise<void> {
       renderAccountPage();
       if (status) {
         status.className = 'form-status is-success';
-        status.innerHTML = `<strong>Заявку ${escapeHtml(serverOrder.id)} створено.</strong><span>${positionLabel(serverOrder.items.length)} на суму ${formatMoney(serverOrder.total)}. Менеджер побачить її в адмінці.</span>`;
+        status.innerHTML = `<strong>Заявку ${escapeHtml(serverOrder.id)} створено.</strong><span>${positionLabel(serverOrder.items.length)} на суму ${formatMoney(serverOrder.total)}. Менеджер побачить її в адмінці.</span>${orderProgressMarkup(serverOrder, true)}`;
       }
     } catch (error) {
       if (status) {
@@ -2275,12 +2451,35 @@ async function submitRequest(form: HTMLFormElement): Promise<void> {
 
   if (status) {
     status.className = 'form-status is-success';
-    status.innerHTML = `<strong>Заявку ${escapeHtml(order.id)} створено.</strong><span>${positionLabel(order.items.length)} на суму ${formatMoney(order.total)}. Номер можна повідомити менеджеру.</span>`;
+    status.innerHTML = `<strong>Заявку ${escapeHtml(order.id)} створено.</strong><span>${positionLabel(order.items.length)} на суму ${formatMoney(order.total)}. Номер можна повідомити менеджеру.</span>${orderProgressMarkup(order, true)}`;
   }
   form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
 }
 
 const ORDER_STATUSES: OrderStatus[] = ['Нова', 'У роботі', 'Уточнення', 'Підтверджена', 'Закрита'];
+
+const CUSTOMER_ORDER_STEPS = ['Отримано', 'Уточнення', 'Підтверджено', 'Готово'] as const;
+
+function customerOrderStep(status: OrderStatus): number {
+  if (status === 'Закрита') return 3;
+  if (status === 'Підтверджена') return 2;
+  if (status === 'Уточнення') return 1;
+  return 0;
+}
+
+function orderProgressMarkup(order: Order, compact = false): string {
+  const activeStep = customerOrderStep(order.status);
+  return `
+    <div class="order-progress${compact ? ' order-progress--compact' : ''}" aria-label="Статус заявки: ${escapeHtml(CUSTOMER_ORDER_STEPS[activeStep])}">
+      ${CUSTOMER_ORDER_STEPS.map((label, index) => `
+        <div class="order-progress__step${index < activeStep ? ' is-complete' : ''}${index === activeStep ? ' is-current' : ''}">
+          <span aria-hidden="true">${index < activeStep ? '<svg viewBox="0 0 16 16"><path d="m3 8 3 3 7-7" /></svg>' : String(index + 1).padStart(2, '0')}</span>
+          <strong>${label}</strong>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
 
 function orderStatusClass(status: OrderStatus): string {
   if (status === 'Нова') return 'is-new';
@@ -2533,6 +2732,71 @@ function adminOrderCard(order: Order): string {
   `;
 }
 
+function adminKanbanCard(order: Order): string {
+  const searchable = `${order.id} ${order.customerName} ${order.phone} ${order.company}`.toLocaleLowerCase('uk-UA');
+  const quantity = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  return `
+    <article
+      class="kanban-card ${orderStatusClass(order.status)}"
+      draggable="true"
+      data-kanban-card
+      data-admin-order
+      data-order-id="${escapeHtml(order.id)}"
+      data-status="${escapeHtml(order.status)}"
+      data-date="${order.createdAt.slice(0, 10)}"
+      data-search="${escapeHtml(searchable)}"
+    >
+      <div class="kanban-card__top">
+        <span>${escapeHtml(order.id)}</span>
+        <time datetime="${order.createdAt}">${new Date(order.createdAt).toLocaleDateString('uk-UA', { day: '2-digit', month: 'short' })}</time>
+      </div>
+      <div class="kanban-card__client">
+        <strong>${escapeHtml(order.customerName)}</strong>
+        <a href="tel:${escapeHtml(order.phone)}">${escapeHtml(order.phone)}</a>
+        ${order.company ? `<small>${escapeHtml(order.company)}</small>` : ''}
+      </div>
+      <div class="kanban-card__summary">
+        <span><b>${order.items.length}</b> поз.</span>
+        <span><b>${quantity.toLocaleString('uk-UA')}</b> шт.</span>
+        <strong>${formatMoney(order.total)}</strong>
+      </div>
+      ${orderStatusControl(order)}
+      <details class="kanban-card__details">
+        <summary>Склад і нотатки <span aria-hidden="true">+</span></summary>
+        <div class="kanban-card__items">
+          ${order.items.map((item) => `<p><span>№${escapeHtml(item.productNumber)} · ${dimensionText(item.dimensions)}</span><strong>${item.quantity.toLocaleString('uk-UA')} шт.</strong></p>`).join('')}
+        </div>
+        ${order.comment ? `<p class="kanban-card__comment">${escapeHtml(order.comment)}</p>` : ''}
+        <label class="kanban-card__note">
+          <span>Нотатка менеджера</span>
+          <textarea data-order-note="${escapeHtml(order.id)}" rows="2" placeholder="Домовленості після дзвінка">${escapeHtml(order.managerNote ?? '')}</textarea>
+        </label>
+        <div class="kanban-card__history">
+          ${(order.statusHistory ?? [{ status: order.status, at: order.createdAt }]).slice(-3).reverse().map((entry) => `<span><b>${escapeHtml(entry.status)}</b><time datetime="${escapeHtml(entry.at)}">${new Date(entry.at).toLocaleString('uk-UA')}</time></span>`).join('')}
+        </div>
+        <button class="kanban-card__delete" type="button" data-delete-order="${escapeHtml(order.id)}">Видалити заявку</button>
+      </details>
+    </article>
+  `;
+}
+
+function adminKanbanColumn(status: OrderStatus, storedOrders: Order[]): string {
+  const statusOrders = storedOrders.filter((order) => order.status === status);
+  return `
+    <section class="kanban-column ${orderStatusClass(status)}" data-kanban-column data-kanban-status="${escapeHtml(status)}">
+      <header class="kanban-column__head">
+        <span class="kanban-column__dot" aria-hidden="true"></span>
+        <strong>${escapeHtml(status)}</strong>
+        <b data-kanban-count>${statusOrders.length}</b>
+      </header>
+      <div class="kanban-column__body">
+        ${statusOrders.map(adminKanbanCard).join('')}
+        <div class="kanban-column__empty"><span aria-hidden="true">+</span><p>Перетягніть заявку сюди</p></div>
+      </div>
+    </section>
+  `;
+}
+
 function adminOverviewPage(storedOrders: Order[], clients: Account[]): string {
   const openOrders = storedOrders.filter((order) => order.status !== 'Закрита').length;
   const total = storedOrders.reduce((sum, order) => sum + order.total, 0);
@@ -2585,8 +2849,8 @@ function adminOrdersPage(storedOrders: Order[]): string {
       </div>
     </div>
     <div class="admin-results-meta"><strong id="admin-order-count">${storedOrders.length}</strong><span>заявок показано</span></div>
-    <div class="orders-list" id="admin-orders-list">
-      ${storedOrders.length ? storedOrders.map(adminOrderCard).join('') : '<div class="admin-empty"><h3>Заявок ще немає.</h3><p>Нові замовлення з сайту з’являться тут.</p></div>'}
+    <div class="admin-kanban" id="admin-orders-list" aria-label="Канбан заявок">
+      ${storedOrders.length ? ORDER_STATUSES.map((status) => adminKanbanColumn(status, storedOrders)).join('') : '<div class="admin-empty"><h3>Заявок ще немає.</h3><p>Нові замовлення з сайту з’являться тут.</p></div>'}
     </div>
   `;
 }
@@ -2789,6 +3053,13 @@ function filterAdminOrders(): void {
     card.hidden = !(matchesSearch && matchesStatus && matchesDate);
     if (!card.hidden) visible += 1;
   });
+  document.querySelectorAll<HTMLElement>('[data-kanban-column]').forEach((column) => {
+    const cards = Array.from(column.querySelectorAll<HTMLElement>('[data-admin-order]'));
+    const columnVisible = cards.filter((card) => !card.hidden).length;
+    const counter = column.querySelector<HTMLElement>('[data-kanban-count]');
+    if (counter) counter.textContent = String(columnVisible);
+    column.classList.toggle('is-empty-filtered', columnVisible === 0);
+  });
   const count = document.querySelector<HTMLElement>('#admin-order-count');
   if (count) count.textContent = String(visible);
 }
@@ -2844,6 +3115,54 @@ async function updateOrderStatus(orderId: string, nextStatus: OrderStatus): Prom
   writeStorage(STORAGE.orders, storedOrders);
   renderAdmin();
 }
+
+document.addEventListener('dragstart', (event) => {
+  const target = event.target as HTMLElement;
+  const card = target.closest<HTMLElement>('[data-kanban-card]');
+  if (!card || target.closest('button, a, input, textarea, summary, details')) {
+    if (card) event.preventDefault();
+    return;
+  }
+  const orderId = card.dataset.orderId;
+  if (!orderId || !event.dataTransfer) return;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', orderId);
+  card.classList.add('is-dragging');
+  document.querySelector('.admin-kanban')?.classList.add('is-drag-active');
+});
+
+document.addEventListener('dragend', () => {
+  document.querySelectorAll('.is-dragging, .is-drag-over').forEach((element) => {
+    element.classList.remove('is-dragging', 'is-drag-over');
+  });
+  document.querySelector('.admin-kanban')?.classList.remove('is-drag-active');
+});
+
+document.addEventListener('dragover', (event) => {
+  const column = (event.target as HTMLElement).closest<HTMLElement>('[data-kanban-status]');
+  if (!column) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  document.querySelectorAll('.kanban-column.is-drag-over').forEach((item) => {
+    if (item !== column) item.classList.remove('is-drag-over');
+  });
+  column.classList.add('is-drag-over');
+});
+
+document.addEventListener('dragleave', (event) => {
+  const column = (event.target as HTMLElement).closest<HTMLElement>('[data-kanban-status]');
+  if (!column || column.contains(event.relatedTarget as Node | null)) return;
+  column.classList.remove('is-drag-over');
+});
+
+document.addEventListener('drop', (event) => {
+  const column = (event.target as HTMLElement).closest<HTMLElement>('[data-kanban-status]');
+  const orderId = event.dataTransfer?.getData('text/plain');
+  if (!column || !orderId || !column.dataset.kanbanStatus) return;
+  event.preventDefault();
+  column.classList.remove('is-drag-over');
+  void updateOrderStatus(orderId, column.dataset.kanbanStatus as OrderStatus);
+});
 
 function filterAdminClients(value: string): void {
   const search = value.trim().toLocaleLowerCase('uk-UA');
@@ -3388,6 +3707,7 @@ document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('submit',
   const requestedMargin = Number(data.get('fitMargin'));
   fitMargin = requestedMargin === 5 || requestedMargin === 10 ? requestedMargin : 0;
   rememberMeasurement(fitDimensions, fitMargin);
+  updateFoldLab(true);
   catalogExpanded = false;
   if (message) {
     message.textContent = `Розміри застосовано · ${fitMarginLabel(fitMargin)}.`;
@@ -3395,6 +3715,10 @@ document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('submit',
   }
   queueCatalogRender();
   window.setTimeout(() => document.querySelector('#catalog')?.scrollIntoView({ behavior: 'smooth' }), 180);
+});
+
+document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('input', () => {
+  updateFoldLab(true);
 });
 
 document.querySelector<HTMLInputElement>('#catalog-search')?.addEventListener('input', (event) => {
@@ -3658,14 +3982,16 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (target.closest('[data-product-to-cart]')) {
-    addToCart(activeProductDialogId ?? selectedProductId, selectedQuantity);
+  const modalCartButton = target.closest<HTMLElement>('[data-product-to-cart]');
+  if (modalCartButton) {
+    addToCart(activeProductDialogId ?? selectedProductId, selectedQuantity, modalCartButton);
     closeProductDialog();
     return;
   }
 
-  if (target.closest('[data-add-selected-to-cart]')) {
-    addToCart(selectedProductId, selectedQuantity);
+  const selectedCartButton = target.closest<HTMLElement>('[data-add-selected-to-cart]');
+  if (selectedCartButton) {
+    addToCart(selectedProductId, selectedQuantity, selectedCartButton);
     return;
   }
 
@@ -4335,6 +4661,7 @@ renderCalculator();
 renderAccountButton();
 syncRoute();
 initializeRevealAnimations();
+updateFoldLab(Boolean(fitDimensions));
 void hydrateFromBackend();
 
 if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
