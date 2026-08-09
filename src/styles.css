@@ -8833,13 +8833,17 @@ svg {
   height: 100%;
   overflow: visible;
   fill: none;
-  stroke: rgba(36, 92, 71, 0.34);
+  stroke: rgba(36, 92, 71, 0.24);
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.1;
   vector-effect: non-scaling-stroke;
+}
+
+.hero-title-stage__drawing .hero-title-stage__fold {
+  stroke: rgba(36, 92, 71, 0.34);
 }
 
 .hero-title-stage__drawing .hero-title-stage__measure {
@@ -8859,17 +8863,13 @@ svg {
   background: var(--paper);
   border: 1px solid var(--forest);
   border-radius: 50%;
-  opacity: 0;
+  display: none;
 }
 
 .hero-title-stage__corner--tl { top: 18%; left: 4.2%; }
 .hero-title-stage__corner--tr { top: 10%; right: 5%; }
 .hero-title-stage__corner--bl { bottom: 15%; left: 10.5%; }
 .hero-title-stage__corner--br { right: 16%; bottom: 4%; }
-
-.hero__content.is-visible .hero-title-stage__corner {
-  animation: technicalPoint 420ms 1.15s ease forwards;
-}
 
 .product-grid {
   transition: opacity 150ms ease, filter 150ms ease;
@@ -8981,7 +8981,8 @@ svg {
   height: calc(var(--fold-width) + var(--fold-height) * 2);
   transform: rotate(-4deg);
   transform-style: preserve-3d;
-  transition: transform 900ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+  transition: transform 720ms cubic-bezier(.22, 1, .36, 1);
 }
 
 .fold-box__panel {
@@ -8990,12 +8991,13 @@ svg {
   place-items: center;
   background: rgba(235, 220, 194, 0.12);
   border: 1px solid var(--gold);
+  backface-visibility: hidden;
   transform-style: preserve-3d;
+  will-change: transform;
   transition:
-    transform 920ms cubic-bezier(.22, 1, .36, 1),
-    background-color 520ms ease,
-    box-shadow 520ms ease,
-    opacity 420ms ease;
+    transform 740ms cubic-bezier(.22, 1, .36, 1),
+    background-color 360ms ease,
+    opacity 320ms ease;
 }
 
 .fold-box__panel::after {
@@ -9049,7 +9051,10 @@ svg {
 
 .fold-box.is-folded .fold-box__panel {
   background: rgba(235, 220, 194, 0.22);
-  box-shadow: 0 18px 34px rgba(5, 17, 12, 0.18);
+}
+
+.fold-box.is-folded .fold-box__panel--base {
+  box-shadow: 0 18px 34px rgba(5, 17, 12, 0.16);
 }
 
 .fold-box.is-folded .fold-box__panel--top { transform: rotateX(-88deg); }
@@ -9487,11 +9492,6 @@ svg {
   to { stroke-dashoffset: 0; }
 }
 
-@keyframes technicalPoint {
-  from { opacity: 0; transform: scale(.2); }
-  to { opacity: 1; transform: scale(1); }
-}
-
 @keyframes catalogEmptyIn {
   from { opacity: 0; transform: translateY(20px) scale(.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -9557,7 +9557,6 @@ svg {
 
 @media (prefers-reduced-motion: reduce) {
   .hero-title-stage__drawing { stroke-dashoffset: 0; }
-  .hero-title-stage__corner { opacity: 1; }
   .fold-box,
   .fold-box__panel,
   .product-grid,

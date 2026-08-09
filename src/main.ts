@@ -192,6 +192,7 @@ let fitDimensions: Dimensions | null = hasRestoredDimensions ? restoredDimension
 let fitMargin: FitMargin = restoredMargin === 5 || restoredMargin === 10 ? restoredMargin : 0;
 let catalogTimer: number | undefined;
 let catalogHasRendered = false;
+let foldAnimationTimer: number | undefined;
 let activeProductDialogId: string | null = null;
 let adminProductSearch = '';
 let adminProductVisibility: ProductVisibility = 'all';
@@ -688,9 +689,9 @@ function storefrontTemplate(): string {
             <span class="hero-title-stage__corner hero-title-stage__corner--bl" aria-hidden="true"></span>
             <span class="hero-title-stage__corner hero-title-stage__corner--br" aria-hidden="true"></span>
             <svg class="hero-title-stage__drawing" viewBox="0 0 720 238" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M34 54 154 10h476l56 34v146l-122 38H86L34 190Z" />
-              <path d="m34 54 52 34h478l122-44M86 88v140m478-140v140" />
-              <path class="hero-title-stage__measure" d="M86 18h478M86 10v16m478-16v16M12 54v136M4 54h16m-16 136h16" />
+              <path d="M18 22H652l50 36v170H18Z" />
+              <path class="hero-title-stage__fold" d="M652 22v36h50M652 228v-36l50-36" />
+              <path class="hero-title-stage__measure" d="M82 8h510M82 2v12m510-12v12M6 70v110M0 70h12M0 180h12" />
             </svg>
             <h1>Коробки за розміром.<br /><em>Ціна — одразу.</em></h1>
           </div>
@@ -1732,11 +1733,19 @@ function updateFoldLab(folded = false): void {
   foldBox.style.setProperty('--fold-width', `${panelWidth}px`);
   foldBox.style.setProperty('--fold-height', `${panelHeight}px`);
   size.textContent = dimensionText(dimensions);
-  foldBox.classList.remove('is-folded');
+  window.clearTimeout(foldAnimationTimer);
   if (folded) {
-    window.requestAnimationFrame(() => foldBox.classList.add('is-folded'));
+    if (!foldBox.classList.contains('is-folding-pending')) {
+      foldBox.classList.add('is-folding-pending');
+      foldBox.classList.remove('is-folded');
+    }
+    foldAnimationTimer = window.setTimeout(() => {
+      foldBox.classList.remove('is-folding-pending');
+      foldBox.classList.add('is-folded');
+    }, 130);
     state.textContent = `Складаємо коробку під ${dimensionText(dimensions)}.`;
   } else {
+    foldBox.classList.remove('is-folded', 'is-folding-pending');
     state.textContent = 'Змініть будь-який розмір — розгортка плавно складеться.';
   }
 }
