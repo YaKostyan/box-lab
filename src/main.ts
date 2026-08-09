@@ -1755,7 +1755,7 @@ function updateFoldLab(folded = false): void {
         foldBox.removeAttribute('data-refold');
         state.textContent = `Готово · внутрішній розмір ${dimensionText(dimensions)}.`;
         foldBox.dispatchEvent(new Event('foldcomplete'));
-      }, reduceMotion ? 0 : 1720);
+      }, reduceMotion ? 0 : 2080);
     }, reduceMotion ? 0 : foldBox.dataset.refold === 'true' ? 940 : 620);
   } else {
     foldBox.classList.remove('is-folded', 'is-folding-pending', 'is-fold-complete');

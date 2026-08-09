@@ -8987,7 +8987,7 @@ svg {
   position: relative;
   width: calc(var(--fold-length) + var(--fold-height) * 2);
   height: calc(var(--fold-width) * 2 + var(--fold-height) * 2);
-  transform: rotate(-3deg);
+  transform: rotate(-3deg) scale(.88);
   transform-style: preserve-3d;
   will-change: transform;
   transition: transform 1420ms cubic-bezier(.2, .78, .2, 1);
@@ -9014,6 +9014,7 @@ svg {
   inset: 5px;
   content: '';
   border: 1px dashed rgba(235, 220, 194, 0.28);
+  transition: opacity 260ms ease;
 }
 
 .fold-box__panel--base {
@@ -9066,6 +9067,7 @@ svg {
   width: var(--fold-length);
   height: var(--fold-width);
   transform-origin: 50% 100%;
+  backface-visibility: visible;
 }
 
 .fold-box.is-folded {
@@ -9101,9 +9103,11 @@ svg {
 }
 
 .fold-box.is-folded .fold-box__panel--lid {
-  transform: rotateX(72deg);
-  opacity: .94;
-  transition-delay: 840ms;
+  z-index: 4;
+  transform: rotateX(-96deg);
+  opacity: 1;
+  background: rgba(235, 220, 194, .32);
+  transition-delay: 1180ms;
 }
 
 .fold-box.is-folding-pending .fold-box__panel::after {
@@ -9130,6 +9134,14 @@ svg {
 
 .fold-box.is-fold-complete .fold-box__panel--base {
   box-shadow: 0 20px 36px rgba(5, 17, 12, 0.2);
+}
+
+.fold-box.is-fold-complete .fold-box__panel--lid {
+  background: rgba(159, 175, 159, .96);
+}
+
+.fold-box.is-fold-complete .fold-box__panel--lid::after {
+  opacity: 0;
 }
 
 .fold-lab__state {
