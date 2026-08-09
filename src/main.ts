@@ -477,6 +477,15 @@ function positionLabel(count: number): string {
   return `${count} позицій`;
 }
 
+function sizeCountLabel(count: number): string {
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return `${count} розмірів`;
+  if (last === 1) return `${count} розмір`;
+  if (last >= 2 && last <= 4) return `${count} розміри`;
+  return `${count} розмірів`;
+}
+
 function priceTypeLabel(quantity: number, account: Account | null, product: Product): string {
   if (personalUnitPrice(product, account) !== null) return 'Персональна ціна';
   return quantity >= WHOLESALE_FROM ? 'Оптова ціна' : 'Роздрібна ціна';
@@ -1827,20 +1836,21 @@ function removeFromCart(productId: string): void {
   renderCart();
 }
 
-function cartStackMarkup(storedCart: CartItem[]): string {
+function cartStackMarkup(storedCart: CartItem[], cartTotal: number): string {
+  const totalQuantity = storedCart.reduce((sum, item) => sum + item.quantity, 0);
   const stack = storedCart
     .slice(0, 6)
     .map((item, index) => {
       const product = visibleProducts().find((candidate) => candidate.id === item.productId);
       if (!product) return '';
       const volume = Math.cbrt(productVolume(product));
-      const width = Math.max(148, Math.min(238, 132 + volume * 0.72));
+      const width = Math.max(128, Math.min(204, 116 + volume * 0.55));
       return `
         <span class="cart-stack__box" style="--stack-index:${index};--stack-width:${Math.round(width)}px">
           <span class="cart-stack__lid"></span>
           <span class="cart-stack__front">
             <i>№${escapeHtml(product.number)}</i>
-            <b>${dimensionText(product.dimensions)}</b>
+            <b></b>
           </span>
           <span class="cart-stack__side"></span>
         </span>
@@ -1851,9 +1861,13 @@ function cartStackMarkup(storedCart: CartItem[]): string {
     <div class="cart-stack-panel">
       <div class="cart-stack" aria-hidden="true">${stack}</div>
       <div class="cart-stack-panel__copy">
-        <span class="technical-label">У кошику</span>
-        <strong>${positionLabel(storedCart.length)}</strong>
-        <p>Кожен розмір рахується окремо, а заявка оформлюється одна.</p>
+        <span class="technical-label">Одне замовлення</span>
+        <strong>${sizeCountLabel(storedCart.length)}</strong>
+        <p>Кількість і ціна кожного розміру рахуються окремо.</p>
+        <div class="cart-stack-panel__meta">
+          <span><small>Загальний тираж</small><b>${totalQuantity.toLocaleString('uk-UA')} шт.</b></span>
+          <span><small>Сума кошика</small><b>${formatMoney(cartTotal)}</b></span>
+        </div>
       </div>
     </div>
   `;
@@ -1920,7 +1934,9 @@ function renderCart(): void {
             <strong>${formatMoney(lineTotal)}</strong>
           </div>
           <div class="cart-item__actions">
-            <button type="button" data-edit-cart="${escapeHtml(product.id)}">Змінити</button>
+            <button class="cart-item__edit" type="button" data-edit-cart="${escapeHtml(product.id)}" aria-label="Змінити коробку №${escapeHtml(product.number)}">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13.8 3.2 3 3L7.4 15.6l-4 .8.8-4 9.6-9.2Z"/><path d="m11.9 5.1 3 3"/></svg>
+            </button>
             <button class="cart-item__remove" type="button" data-remove-cart="${escapeHtml(product.id)}" aria-label="Прибрати коробку №${escapeHtml(product.number)} з кошика">×</button>
           </div>
         </article>
@@ -1929,7 +1945,7 @@ function renderCart(): void {
     .join('');
 
   container.innerHTML = `
-    ${cartStackMarkup(storedCart)}
+    ${cartStackMarkup(storedCart, cartTotal)}
     <div class="cart-list">${itemsMarkup}</div>
     <div class="cart-summary__total">
       <span>${positionLabel(storedCart.length)}</span>
