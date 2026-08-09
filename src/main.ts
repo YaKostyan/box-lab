@@ -193,6 +193,7 @@ let fitMargin: FitMargin = restoredMargin === 5 || restoredMargin === 10 ? resto
 let catalogTimer: number | undefined;
 let catalogHasRendered = false;
 let foldAnimationTimer: number | undefined;
+let foldCompleteTimer: number | undefined;
 let activeProductDialogId: string | null = null;
 let adminProductSearch = '';
 let adminProductVisibility: ProductVisibility = 'all';
@@ -800,11 +801,12 @@ function storefrontTemplate(): string {
               <div class="fold-stage" aria-hidden="true">
                 <div class="fold-box" id="fold-box">
                   <span class="fold-box__panel fold-box__panel--base"><i>ваш предмет</i></span>
-                  <span class="fold-box__panel fold-box__panel--top"></span>
+                  <span class="fold-box__panel fold-box__panel--top">
+                    <span class="fold-box__panel fold-box__panel--lid"></span>
+                  </span>
                   <span class="fold-box__panel fold-box__panel--right"></span>
                   <span class="fold-box__panel fold-box__panel--bottom"></span>
                   <span class="fold-box__panel fold-box__panel--left"></span>
-                  <span class="fold-box__panel fold-box__panel--lid"></span>
                 </div>
               </div>
               <div class="fold-lab__state">
@@ -1733,19 +1735,31 @@ function updateFoldLab(folded = false): void {
   foldBox.style.setProperty('--fold-width', `${panelWidth}px`);
   foldBox.style.setProperty('--fold-height', `${panelHeight}px`);
   size.textContent = dimensionText(dimensions);
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.clearTimeout(foldAnimationTimer);
+  window.clearTimeout(foldCompleteTimer);
   if (folded) {
     if (!foldBox.classList.contains('is-folding-pending')) {
+      const needsUnfold = foldBox.classList.contains('is-folded');
+      foldBox.dataset.refold = needsUnfold ? 'true' : 'false';
       foldBox.classList.add('is-folding-pending');
-      foldBox.classList.remove('is-folded');
+      foldBox.classList.remove('is-folded', 'is-fold-complete');
     }
+    state.textContent = 'Розгортку оновлено. Готуємо складання…';
     foldAnimationTimer = window.setTimeout(() => {
       foldBox.classList.remove('is-folding-pending');
       foldBox.classList.add('is-folded');
-    }, 130);
-    state.textContent = `Складаємо коробку під ${dimensionText(dimensions)}.`;
+      state.textContent = `Складаємо коробку під ${dimensionText(dimensions)}.`;
+      foldCompleteTimer = window.setTimeout(() => {
+        foldBox.classList.add('is-fold-complete');
+        foldBox.removeAttribute('data-refold');
+        state.textContent = `Готово · внутрішній розмір ${dimensionText(dimensions)}.`;
+        foldBox.dispatchEvent(new Event('foldcomplete'));
+      }, reduceMotion ? 0 : 1720);
+    }, reduceMotion ? 0 : foldBox.dataset.refold === 'true' ? 940 : 620);
   } else {
-    foldBox.classList.remove('is-folded', 'is-folding-pending');
+    foldBox.classList.remove('is-folded', 'is-folding-pending', 'is-fold-complete');
+    foldBox.removeAttribute('data-refold');
     state.textContent = 'Змініть будь-який розмір — розгортка плавно складеться.';
   }
 }
@@ -3716,14 +3730,28 @@ document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('submit',
   const requestedMargin = Number(data.get('fitMargin'));
   fitMargin = requestedMargin === 5 || requestedMargin === 10 ? requestedMargin : 0;
   rememberMeasurement(fitDimensions, fitMargin);
-  updateFoldLab(true);
+  const foldBox = document.querySelector<HTMLElement>('#fold-box');
+  const foldIsReady = foldBox?.classList.contains('is-fold-complete') ?? false;
+  const foldIsPending = foldBox?.classList.contains('is-folding-pending') ?? false;
+  if (!foldIsReady && !foldIsPending) updateFoldLab(true);
   catalogExpanded = false;
   if (message) {
     message.textContent = `Розміри застосовано · ${fitMarginLabel(fitMargin)}.`;
     message.className = 'form-message is-success';
   }
   queueCatalogRender();
-  window.setTimeout(() => document.querySelector('#catalog')?.scrollIntoView({ behavior: 'smooth' }), 180);
+  const scrollToCatalog = (): void => {
+    document.querySelector('#catalog')?.scrollIntoView({ behavior: 'smooth' });
+  };
+  if (foldIsReady) {
+    window.setTimeout(scrollToCatalog, 180);
+  } else if (foldBox) {
+    const fallback = window.setTimeout(scrollToCatalog, 3200);
+    foldBox.addEventListener('foldcomplete', () => {
+      window.clearTimeout(fallback);
+      window.setTimeout(scrollToCatalog, 140);
+    }, { once: true });
+  }
 });
 
 document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('input', () => {
@@ -4670,7 +4698,7 @@ renderCalculator();
 renderAccountButton();
 syncRoute();
 initializeRevealAnimations();
-updateFoldLab(Boolean(fitDimensions));
+updateFoldLab(false);
 void hydrateFromBackend();
 
 if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
