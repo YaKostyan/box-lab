@@ -18,12 +18,6 @@ export interface PartnerAccount {
   productPrices?: Record<string, number>;
 }
 
-export interface FitAnalysis {
-  fits: boolean;
-  clearancesPerSide: [number, number, number];
-  deficitsPerSide: [number, number, number];
-}
-
 export const MAX_QUANTITY = 50_000;
 export const WHOLESALE_FROM = 1_000;
 export const RETAIL_MARKUP = 2;
@@ -141,7 +135,7 @@ export const faqItems = [
   {
     question: 'Що отримує постійний клієнт?',
     answer:
-      'Після підтвердження менеджером у кабінеті активується персональна ціна. Вона автоматично відображається в каталозі, калькуляторі та кошику.',
+      'Після підтвердження менеджером у кабінеті активується персональна ціна. Вона автоматично відображається в каталозі та кошику.',
   },
   {
     question: 'Як проходить оплата?',
@@ -151,7 +145,7 @@ export const faqItems = [
   {
     question: 'Чи працюєте ви з малим і великим бізнесом?',
     answer:
-      'Так. Можна почати з невеликої партії або замовити регулярний великий тираж. Калькулятор рахує до 50 000 коробок, більший обсяг прораховує менеджер.',
+      'Так. Можна почати з невеликої партії або замовити регулярний великий тираж. Від 1 000 штук діє оптова ціна, а постійним клієнтам менеджер призначає персональну.',
   },
   {
     question: 'Чи робите коробки під індивідуальний запит?',
@@ -171,19 +165,19 @@ export interface SupportTopic {
 export const supportTopics: SupportTopic[] = [
   {
     id: 'find-size',
-    question: 'Як підібрати розмір?',
+    question: 'Як обрати розмір?',
     answer:
-      'Введіть довжину, ширину та висоту предмета. Сайт порівняє всі три сторони й покаже найкомпактніші коробки, у які він поміститься.',
-    actionLabel: 'Підібрати коробку',
-    actionHref: '#fit',
+      'У каталозі вказано внутрішні габарити кожної коробки. Знайдіть потрібний розмір за номером або габаритами, а якщо сумніваєтеся — зателефонуйте нам.',
+    actionLabel: 'Перейти до каталогу',
+    actionHref: '#catalog',
   },
   {
     id: 'calculate-price',
     question: 'Як дізнатися ціну?',
     answer:
-      'Оберіть коробку та вкажіть кількість від 1 до 50 000 штук. Калькулятор одразу покаже ціну за одиницю та за весь тираж.',
-    actionLabel: 'Розрахувати ціну',
-    actionHref: '#calculator',
+      'Ціна за штуку вказана в картці кожної коробки: окремо до 999 штук і від 1 000 штук. Постійним клієнтам менеджер призначає персональну ціну.',
+    actionLabel: 'Дивитися ціни',
+    actionHref: '#catalog',
   },
   {
     id: 'delivery',
@@ -205,7 +199,7 @@ export const supportTopics: SupportTopic[] = [
     id: 'personal-price',
     question: 'Де побачити мої ціни?',
     answer:
-      'Увійдіть до кабінету за номером телефону. Якщо менеджер призначив персональні ціни, вони автоматично з’являться в кабінеті, каталозі, калькуляторі та кошику.',
+      'Увійдіть до кабінету за номером телефону. Якщо менеджер призначив персональні ціни, вони автоматично з’являться в кабінеті, каталозі та кошику.',
     actionLabel: 'Відкрити кабінет',
     actionHref: '#account',
   },
@@ -254,20 +248,4 @@ export function personalUnitPrice(
 export function productVolume(product: Product): number {
   const { length, width, height } = product.dimensions;
   return length * width * height;
-}
-
-export function fitsWithRotation(item: Dimensions, box: Dimensions): boolean {
-  return analyzeFit(item, box).fits;
-}
-
-export function analyzeFit(item: Dimensions, box: Dimensions, marginPerSide = 0): FitAnalysis {
-  const itemSides = [item.length, item.width, item.height].sort((a, b) => b - a);
-  const boxSides = [box.length, box.width, box.height].sort((a, b) => b - a);
-  const clearancesPerSide = itemSides.map((side, index) => (boxSides[index] - side) / 2) as [number, number, number];
-  const deficitsPerSide = clearancesPerSide.map((clearance) => Math.max(0, marginPerSide - clearance)) as [number, number, number];
-  return {
-    fits: deficitsPerSide.every((deficit) => deficit === 0),
-    clearancesPerSide,
-    deficitsPerSide,
-  };
 }

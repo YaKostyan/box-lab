@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { products as seedProducts } from '../src/data.ts';
 import { closeDatabase, createDatabase, transaction } from './database.mjs';
@@ -9,6 +10,10 @@ const MAX_QUANTITY = 50_000;
 const WHOLESALE_FROM = 1_000;
 const RETAIL_MARKUP = 2;
 const WHOLESALE_MARKUP = 1;
+const RATE_LIMIT_MAX_KEYS = 50_000;
+const KNOWN_WEAK_ADMIN_PASSWORDS = new Set(['admin123', 'change-this-before-production']);
+// Хеш для порівняння, коли акаунта не існує: вирівнює час відповіді й не видає, які номери зареєстровані.
+const DUMMY_PASSWORD_HASH = hashPassword(randomBytes(18).toString('base64url'));
 
 class ApiError extends Error {
   constructor(status, message, code = 'request_error') {
@@ -20,8 +25,11 @@ class ApiError extends Error {
 
 export function createApp(overrides = {}) {
   const config = resolveConfig(overrides);
-  if (config.nodeEnv === 'production' && config.adminPassword === 'admin123') {
-    throw new Error('ADMIN_PASSWORD must be changed in production.');
+  if (
+    config.nodeEnv === 'production' &&
+    (KNOWN_WEAK_ADMIN_PASSWORDS.has(config.adminPassword) || String(config.adminPassword).length < 12)
+  ) {
+    throw new Error('ADMIN_PASSWORD must be changed in production and contain at least 12 characters.');
   }
   const db = createDatabase({
     path: config.databasePath,
@@ -31,7 +39,7 @@ export function createApp(overrides = {}) {
   const limiter = new Map();
 
   const server = createHttpServer(async (request, response) => {
-    applySecurityHeaders(response);
+    applySecurityHeaders(response, config);
     const origin = request.headers.origin;
     if (origin && config.allowedOrigins.has(origin)) {
       response.setHeader('Access-Control-Allow-Origin', origin);
@@ -61,14 +69,14 @@ export function createApp(overrides = {}) {
       }
 
       if (route === 'POST /api/quote') {
-        rateLimit(request, limiter, 'quote', 60, 60_000);
+        rateLimit(request, config, limiter, 'quote', 60, 60_000);
         const body = await readJson(request);
         const quote = calculateItems(db, body.items, auth?.account ?? null);
         return sendJson(response, 200, { items: quote, total: money(quote.reduce((sum, item) => sum + item.total, 0)) });
       }
 
       if (route === 'POST /api/auth/register') {
-        rateLimit(request, limiter, 'register', 8, 15 * 60_000);
+        rateLimit(request, config, limiter, 'register', 8, 15 * 60_000);
         const body = await readJson(request);
         const name = requiredText(body.name, 'Ім’я', 2, 100);
         const phone = normalizePhone(body.phone);
@@ -99,12 +107,14 @@ export function createApp(overrides = {}) {
       }
 
       if (route === 'POST /api/auth/login') {
-        rateLimit(request, limiter, 'login', 10, 15 * 60_000);
+        rateLimit(request, config, limiter, 'login', 10, 15 * 60_000);
         const body = await readJson(request);
         const phone = normalizePhone(body.phone);
-        const password = String(body.password ?? '');
+        rateLimitKey(limiter, `login-phone:${phone}`, 20, 60 * 60_000);
+        const password = String(body.password ?? '').slice(0, 200);
         const row = db.prepare('SELECT * FROM accounts WHERE phone = ? AND disabled_at IS NULL').get(phone);
-        if (!row || !verifyPassword(password, row.password_hash)) {
+        const passwordMatches = verifyPassword(password, row?.password_hash ?? DUMMY_PASSWORD_HASH);
+        if (!row || !passwordMatches) {
           throw new ApiError(401, 'Невірний телефон або пароль.', 'invalid_credentials');
         }
         const session = issueSession(db, row.id, config.sessionDays);
@@ -123,7 +133,15 @@ export function createApp(overrides = {}) {
         const name = body.name === undefined ? account.name : requiredText(body.name, 'Ім’я', 2, 100);
         const phone = body.phone === undefined ? account.phone : normalizePhone(body.phone);
         const company = body.company === undefined ? account.company : optionalText(body.company, 120);
-        const passwordHash = body.password ? hashPassword(validatePassword(body.password)) : account.password_hash;
+        const changesPassword = Boolean(body.password);
+        const changesPhone = phone !== account.phone;
+        if (changesPassword || changesPhone) {
+          rateLimit(request, config, limiter, 'reauth', 10, 15 * 60_000);
+          if (!verifyPassword(String(body.currentPassword ?? '').slice(0, 200), account.password_hash)) {
+            throw new ApiError(403, 'Щоб змінити телефон або пароль, вкажіть поточний пароль.', 'current_password_required');
+          }
+        }
+        const passwordHash = changesPassword ? hashPassword(validatePassword(body.password)) : account.password_hash;
         const now = new Date().toISOString();
         try {
           db.prepare('UPDATE accounts SET name = ?, phone = ?, company = ?, password_hash = ?, updated_at = ? WHERE id = ?')
@@ -132,7 +150,11 @@ export function createApp(overrides = {}) {
           if (String(error).includes('UNIQUE')) throw new ApiError(409, 'Акаунт із таким номером уже існує.', 'phone_exists');
           throw error;
         }
-        audit(db, account.id, 'update_profile', 'account', account.id, { phone });
+        if (changesPassword || changesPhone) {
+          db.prepare('UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND id != ? AND revoked_at IS NULL')
+            .run(now, account.id, auth.session.id);
+        }
+        audit(db, account.id, 'update_profile', 'account', account.id, { phone, passwordChanged: changesPassword });
         return sendJson(response, 200, { account: mapAccount(db.prepare('SELECT * FROM accounts WHERE id = ?').get(account.id), db) });
       }
 
@@ -143,7 +165,7 @@ export function createApp(overrides = {}) {
       }
 
       if (route === 'POST /api/orders') {
-        rateLimit(request, limiter, 'orders', 12, 10 * 60_000);
+        rateLimit(request, config, limiter, 'orders', 12, 10 * 60_000);
         const body = await readJson(request);
         const customerName = requiredText(body.customerName, 'Ім’я', 2, 100);
         const phone = normalizePhone(body.phone);
@@ -389,18 +411,24 @@ function resolveConfig(overrides) {
     adminPassword: overrides.adminPassword ?? process.env.ADMIN_PASSWORD ?? 'admin123',
     allowedOrigins: new Set(String(origins).split(',').map((value) => value.trim()).filter(Boolean)),
     sessionDays: Number(overrides.sessionDays ?? process.env.SESSION_DAYS ?? 30),
+    trustProxy: String(overrides.trustProxy ?? process.env.TRUST_PROXY ?? '') === '1',
     telegramBotToken: overrides.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN ?? '',
     telegramChatId: overrides.telegramChatId ?? process.env.TELEGRAM_CHAT_ID ?? '',
   };
 }
 
-function applySecurityHeaders(response) {
+function applySecurityHeaders(response, config) {
   response.setHeader('Content-Type', 'application/json; charset=utf-8');
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  if (config.nodeEnv === 'production') {
+    response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 }
 
 function sendJson(response, status, payload) {
@@ -427,11 +455,14 @@ async function readJson(request) {
     if (size > MAX_BODY_BYTES) throw new ApiError(413, 'Запит завеликий.', 'body_too_large');
     chunks.push(chunk);
   }
+  let body;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   } catch {
     throw new ApiError(400, 'Некоректний JSON.', 'invalid_json');
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'Очікується JSON-об’єкт.', 'invalid_json');
+  return body;
 }
 
 function normalizePhone(value) {
@@ -583,12 +614,29 @@ function issueSession(db, accountId, days) {
   return { token, expiresAt: expires.toISOString() };
 }
 
-function rateLimit(request, store, bucket, max, windowMs) {
-  const ip = request.socket.remoteAddress ?? 'unknown';
-  const key = `${bucket}:${ip}`;
+function clientIp(request, config) {
+  if (config.trustProxy) {
+    // За одним довіреним проксі (Railway, Nginx тощо) реальна адреса — останній запис, доданий самим проксі.
+    const forwarded = String(request.headers['x-forwarded-for'] ?? '').split(',').map((part) => part.trim()).filter(Boolean);
+    if (forwarded.length) return forwarded[forwarded.length - 1];
+  }
+  return request.socket.remoteAddress ?? 'unknown';
+}
+
+function rateLimit(request, config, store, bucket, max, windowMs) {
+  rateLimitKey(store, `${bucket}:${clientIp(request, config)}`, max, windowMs);
+}
+
+function rateLimitKey(store, key, max, windowMs) {
   const now = Date.now();
   const entry = store.get(key);
   if (!entry || entry.resetAt <= now) {
+    if (store.size >= RATE_LIMIT_MAX_KEYS) {
+      for (const [storedKey, storedEntry] of store) {
+        if (storedEntry.resetAt <= now) store.delete(storedKey);
+      }
+      if (store.size >= RATE_LIMIT_MAX_KEYS) store.delete(store.keys().next().value);
+    }
     store.set(key, { count: 1, resetAt: now + windowMs });
     return;
   }
@@ -624,7 +672,7 @@ function calculateItems(db, rawItems, account) {
 
 function createOrder(db, input) {
   const createdAt = new Date().toISOString();
-  const id = `TP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const id = `TP-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
   const total = money(input.items.reduce((sum, item) => sum + item.total, 0));
   transaction(db, () => {
     db.prepare(`

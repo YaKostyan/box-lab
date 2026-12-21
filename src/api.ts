@@ -115,7 +115,7 @@ export const backendApi = {
   register: (body: { name: string; phone: string; company: string; password: string }) =>
     authRequest('/api/auth/register', body),
   me: async () => (await apiRequest<{ account: ApiAccount }>('/api/auth/me')).account,
-  updateMe: async (body: { name: string; phone: string; company: string; password?: string }) =>
+  updateMe: async (body: { name: string; phone: string; company: string; password?: string; currentPassword?: string }) =>
     (await apiRequest<{ account: ApiAccount }>('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) })).account,
   logout: async () => {
     try {

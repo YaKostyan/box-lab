@@ -2,3 +2,8 @@ allowBuilds:
   esbuild: true
 onlyBuiltDependencies:
   - esbuild
+# Безпечні мінімальні версії транзитивних залежностей Vite (pnpm audit).
+overrides:
+  postcss: '>=8.5.23 <9'
+  nanoid@<3.3.18: '^3.3.18'
+  source-map-js: '>=1.2.2 <2'

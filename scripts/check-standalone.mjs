@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -17,13 +18,28 @@ if (html.includes('toffipacks-logo.webp')) {
 
 new Function(scriptMatch[1]);
 
+const cspMatch = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/);
+if (!cspMatch) throw new Error('Standalone HTML has no Content-Security-Policy.');
+if (cspMatch[1].includes('&#39;')) throw new Error('Standalone CSP contains HTML-escaped quotes.');
+if (/unsafe-inline|unsafe-eval/.test(cspMatch[1])) throw new Error('Standalone CSP must not allow unsafe-inline or unsafe-eval.');
+const scriptHash = createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64');
+if (!cspMatch[1].includes(`'sha256-${scriptHash}'`)) throw new Error('Standalone CSP does not match the bundled script.');
+
+for (const removed of ['id="calculator"', 'id="fit"', 'hero-calculator', 'fit-form', 'Калькулятор тиражу', 'Підбір за габаритами', 'Швидкий розрахунок']) {
+  if (html.includes(removed)) throw new Error(`Removed section is still present: ${removed}`);
+}
+
 for (const marker of [
   'TOFFIPACKS',
   'toffipacks-orders-v3',
   'toffipacks-cart-v1',
   'data-open-product',
   'data-product-to-cart',
-  'calculator-card',
+  'contacts-section',
+  'tel:+380688181499',
+  'mailto:toffipacks26@gmail.com',
+  'https://www.instagram.com/toffipacks/',
+  'https://www.threads.com/@toffipacks',
   'account-page',
   'product-dialog',
   'admin-page',

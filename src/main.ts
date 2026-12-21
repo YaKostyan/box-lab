@@ -1,7 +1,6 @@
 import './styles.css';
 import { ApiRequestError, backendApi, backendEnabled, clearApiSession, hasApiSession, type ApiAccount, type ApiOrder, type ApiProduct } from './api';
 import {
-  analyzeFit,
   DEFAULT_PARTNER_MARKUP,
   faqItems,
   formatMoney,
@@ -79,27 +78,25 @@ interface CartItem {
   quantity: number;
 }
 
-type FitMargin = 0 | 5 | 10;
-
-interface FitState {
-  dimensions: Dimensions;
-  margin: FitMargin;
-}
-
-interface SavedMeasurement extends FitState {
-  id: string;
-  createdAt: string;
-}
-
 const STORAGE = {
   accounts: 'toffipacks-accounts-v3',
   orders: 'toffipacks-orders-v3',
   session: 'toffipacks-session-v3',
   cart: 'toffipacks-cart-v1',
   products: 'toffipacks-products-v1',
-  fit: 'toffipacks-fit-v1',
-  measurements: 'toffipacks-measurements-v1',
 };
+
+// Ключі прибраного підбору за габаритами: очищаємо, щоб не зберігати зайві дані у браузері.
+const LEGACY_STORAGE_KEYS = ['toffipacks-fit-v1', 'toffipacks-measurements-v1'];
+
+const CONTACTS = {
+  phoneLabel: '068 818 14 99',
+  phoneHref: 'tel:+380688181499',
+  email: 'toffipacks26@gmail.com',
+  emailHref: 'mailto:toffipacks26@gmail.com',
+  instagram: 'https://www.instagram.com/toffipacks/',
+  threads: 'https://www.threads.com/@toffipacks',
+} as const;
 
 const PRODUCT_NUMBER_PATTERN = /^[\p{L}\p{N}._-]+$/u;
 
@@ -167,6 +164,7 @@ function initializeStorage(): void {
 }
 
 initializeStorage();
+LEGACY_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
 
 if (backendEnabled) {
   writeStorage(STORAGE.accounts, []);
@@ -174,26 +172,13 @@ if (backendEnabled) {
   if (!hasApiSession()) localStorage.removeItem(STORAGE.session);
 }
 
-const restoredFit = readStorage<FitState | null>(STORAGE.fit, null);
-const restoredDimensions = restoredFit?.dimensions;
-const hasRestoredDimensions =
-  restoredDimensions &&
-  [restoredDimensions.length, restoredDimensions.width, restoredDimensions.height].every(
-    (side) => Number.isFinite(side) && side > 0,
-  );
-const restoredMargin = restoredFit?.margin;
-
 let selectedProductId = 'box-101';
 let selectedQuantity = 500;
 let catalogSearch = '';
 let catalogSort: CatalogSort = 'size';
 let catalogExpanded = false;
-let fitDimensions: Dimensions | null = hasRestoredDimensions ? restoredDimensions : null;
-let fitMargin: FitMargin = restoredMargin === 5 || restoredMargin === 10 ? restoredMargin : 0;
 let catalogTimer: number | undefined;
 let catalogHasRendered = false;
-let foldAnimationTimer: number | undefined;
-let foldCompleteTimer: number | undefined;
 let activeProductDialogId: string | null = null;
 let adminProductSearch = '';
 let adminProductVisibility: ProductVisibility = 'all';
@@ -354,97 +339,6 @@ function clampQuantity(value: number): number {
   return Math.min(MAX_QUANTITY, Math.max(1, Math.round(value)));
 }
 
-function savedMeasurements(): SavedMeasurement[] {
-  return readStorage<SavedMeasurement[]>(STORAGE.measurements, []).filter(
-    (measurement) =>
-      measurement &&
-      typeof measurement.id === 'string' &&
-      [measurement.dimensions?.length, measurement.dimensions?.width, measurement.dimensions?.height].every(
-        (side) => Number.isFinite(side) && Number(side) > 0,
-      ) &&
-      [0, 5, 10].includes(measurement.margin),
-  );
-}
-
-function fitMarginLabel(margin: FitMargin): string {
-  if (margin === 0) return 'без додаткового запасу';
-  return `+${margin} мм з кожного боку`;
-}
-
-function savedMeasurementsMarkup(): string {
-  const measurements = savedMeasurements();
-  if (!measurements.length) return '';
-  return `
-    <div class="saved-measurements__head"><span>Збережені розміри</span><button type="button" data-clear-measurements>Очистити</button></div>
-    <div class="saved-measurements__list">
-      ${measurements
-        .map(
-          (measurement) => `
-            <button type="button" data-saved-measurement="${escapeHtml(measurement.id)}">
-              <strong>${dimensionText(measurement.dimensions)}</strong>
-              <span>${fitMarginLabel(measurement.margin)}</span>
-            </button>
-          `,
-        )
-        .join('')}
-    </div>
-  `;
-}
-
-function renderSavedMeasurements(): void {
-  const container = document.querySelector<HTMLElement>('#saved-measurements');
-  if (container) {
-    container.innerHTML = savedMeasurementsMarkup();
-    container.hidden = !container.innerHTML;
-  }
-}
-
-function rememberMeasurement(dimensions: Dimensions, margin: FitMargin): void {
-  const key = `${dimensions.length}-${dimensions.width}-${dimensions.height}-${margin}`;
-  const existing = savedMeasurements().filter(
-    (measurement) =>
-      `${measurement.dimensions.length}-${measurement.dimensions.width}-${measurement.dimensions.height}-${measurement.margin}` !== key,
-  );
-  const measurement: SavedMeasurement = {
-    id: `size-${key}`,
-    dimensions,
-    margin,
-    createdAt: new Date().toISOString(),
-  };
-  writeStorage(STORAGE.measurements, [measurement, ...existing].slice(0, 5));
-  writeStorage(STORAGE.fit, { dimensions, margin } satisfies FitState);
-  renderSavedMeasurements();
-}
-
-function applySavedMeasurement(measurement: SavedMeasurement, scrollToCatalog = true): void {
-  fitDimensions = { ...measurement.dimensions };
-  fitMargin = measurement.margin;
-  writeStorage(STORAGE.fit, { dimensions: fitDimensions, margin: fitMargin } satisfies FitState);
-  const form = document.querySelector<HTMLFormElement>('#fit-form');
-  if (form) {
-    (form.elements.namedItem('length') as HTMLInputElement | null)?.setAttribute('value', String(fitDimensions.length));
-    (form.elements.namedItem('width') as HTMLInputElement | null)?.setAttribute('value', String(fitDimensions.width));
-    (form.elements.namedItem('height') as HTMLInputElement | null)?.setAttribute('value', String(fitDimensions.height));
-    const setInputValue = (name: keyof Dimensions): void => {
-      const input = form.elements.namedItem(name);
-      if (input instanceof HTMLInputElement) input.value = String(fitDimensions?.[name] ?? '');
-    };
-    setInputValue('length');
-    setInputValue('width');
-    setInputValue('height');
-    const marginInput = form.querySelector<HTMLInputElement>(`input[name="fitMargin"][value="${fitMargin}"]`);
-    if (marginInput) marginInput.checked = true;
-  }
-  const message = document.querySelector<HTMLParagraphElement>('#fit-message');
-  if (message) {
-    message.textContent = `Розміри застосовано · ${fitMarginLabel(fitMargin)}.`;
-    message.className = 'form-message is-success';
-  }
-  catalogExpanded = false;
-  queueCatalogRender();
-  if (scrollToCatalog) window.setTimeout(() => document.querySelector('#catalog')?.scrollIntoView({ behavior: 'smooth' }), 180);
-}
-
 function normalizePhone(value: string): string {
   let digits = value.replace(/\D/g, '');
   if (digits.length === 10 && digits.startsWith('0')) digits = `38${digits}`;
@@ -537,44 +431,6 @@ function boxDiagram(product: Product, compact = false): string {
   `;
 }
 
-function productPickerOptions(): string {
-  return visibleProducts()
-    .slice()
-    .sort((first, second) => first.number.localeCompare(second.number, 'uk-UA', { numeric: true }))
-    .map(
-      (product) =>
-        `<button class="product-picker__option" type="button" role="option" data-product-picker-value="${escapeHtml(product.id)}" aria-selected="${product.id === selectedProductId}">
-          <span class="product-picker__number">№${escapeHtml(product.number)}</span>
-          <span class="product-picker__dimensions">${dimensionText(product.dimensions)}</span>
-          <i aria-hidden="true"></i>
-        </button>`,
-    )
-    .join('');
-}
-
-function productPicker(id: string, large = false): string {
-  const product = selectedProduct();
-  return `
-    <div class="product-picker${large ? ' product-picker--large' : ''}" id="${id}" data-product-picker data-value="${escapeHtml(product.id)}">
-      <button
-        class="product-picker__trigger"
-        type="button"
-        data-product-picker-trigger
-        aria-haspopup="listbox"
-        aria-expanded="false"
-        aria-controls="${id}-menu"
-        aria-labelledby="${id}-label ${id}-value"
-      >
-        <span class="product-picker__value" id="${id}-value"><b>№${escapeHtml(product.number)}</b><span>${dimensionText(product.dimensions)}</span></span>
-        <i class="product-picker__chevron" aria-hidden="true"></i>
-      </button>
-      <div class="product-picker__menu" id="${id}-menu" role="listbox" aria-labelledby="${id}-label" hidden>
-        ${productPickerOptions()}
-      </div>
-    </div>
-  `;
-}
-
 function supportWelcomeMarkup(): string {
   return `
     <div class="support-welcome">
@@ -664,7 +520,6 @@ function supportWidgetMarkup(): string {
 }
 
 function storefrontTemplate(): string {
-  const product = selectedProduct();
   return `
     <div class="page-top-sentinel" id="top" aria-hidden="true"></div>
     <header class="site-header">
@@ -674,11 +529,11 @@ function storefrontTemplate(): string {
       </a>
       <nav class="site-nav" id="site-nav" aria-label="Основна навігація">
         <a href="#catalog">Розміри</a>
-        <a href="#calculator">Калькулятор</a>
         <a href="#about">Про нас</a>
         <a href="#business">Бізнесу</a>
         <a href="#delivery">Доставка</a>
         <a href="#faq">FAQ</a>
+        <a href="#contacts">Контакти</a>
       </nav>
       <div class="header-actions">
         <a class="button button--ghost button--small" id="account-button" href="#account">Кабінет</a>
@@ -707,16 +562,16 @@ function storefrontTemplate(): string {
           </div>
           <p class="hero__lead">
             Без категорій «для взуття» чи «для техніки». Оберіть внутрішній розмір,
-            вкажіть кількість — калькулятор порахує весь тираж до 50&nbsp;000 штук.
+            вкажіть кількість і додайте до заявки. Постійним клієнтам — персональна ціна.
           </p>
           <div class="hero__actions">
-            <a class="button button--primary" href="#calculator">Розрахувати вартість</a>
-            <a class="text-link" href="#catalog">Дивитися всі розміри <span aria-hidden="true">→</span></a>
+            <a class="button button--primary" href="#catalog">Обрати коробку</a>
+            <a class="text-link" href="#contacts">Зв’язатися з нами <span aria-hidden="true">→</span></a>
           </div>
           <dl class="hero__facts">
             <div><dt id="hero-product-count">${visibleProducts().length}</dt><dd>готових розмірів</dd></div>
-            <div><dt>1–50 000</dt><dd>діапазон калькулятора</dd></div>
-            <div><dt>Одразу</dt><dd>кінцева вартість</dd></div>
+            <div><dt>Опт</dt><dd>від 1 000 штук</dd></div>
+            <div><dt>Своя</dt><dd>ціна постійним клієнтам</dd></div>
           </dl>
         </div>
 
@@ -733,98 +588,6 @@ function storefrontTemplate(): string {
           </div>
         </div>
 
-        <div class="hero-calculator reveal" aria-label="Швидкий розрахунок">
-          <div class="hero-calculator__head">
-            <span class="technical-label">Швидкий розрахунок</span>
-            <span class="price-rule">Кінцева ціна за весь тираж</span>
-          </div>
-          <div class="field">
-            <span id="hero-product-picker-label">Коробка</span>
-            ${productPicker('hero-product-picker')}
-          </div>
-          <label class="field">
-            <span>Кількість</span>
-            <input class="input" id="hero-quantity-input" type="number" min="1" max="${MAX_QUANTITY}" value="${selectedQuantity}" />
-          </label>
-          <div class="hero-calculator__result">
-            <span id="hero-price-label">Роздрібна ціна</span>
-            <strong id="hero-total">${formatMoney(publicUnitPrice(product, selectedQuantity) * selectedQuantity)}</strong>
-            <small id="hero-unit">${formatMoney(publicUnitPrice(product, selectedQuantity))} / шт.</small>
-          </div>
-          <a class="button button--secondary" href="#calculator">Детальний розрахунок</a>
-        </div>
-      </section>
-
-      <section class="section fit-section" id="fit">
-        <div class="section-heading reveal">
-          <div>
-            <p class="eyebrow"><span></span> Підбір за габаритами</p>
-            <h2>Введіть розмір предмета.</h2>
-          </div>
-          <p>Можна повертати предмет усередині коробки. Ми покажемо найкомпактніші варіанти, у які він входить.</p>
-        </div>
-        <div class="fit-panel reveal">
-          <form class="fit-form" id="fit-form" novalidate>
-            <div class="dimension-inputs">
-              <label class="field">
-                <span>Довжина, мм</span>
-                <input class="input" name="length" type="number" min="1" max="2000" value="${fitDimensions?.length ?? 170}" required />
-              </label>
-              <span class="dimension-sign" aria-hidden="true">×</span>
-              <label class="field">
-                <span>Ширина, мм</span>
-                <input class="input" name="width" type="number" min="1" max="2000" value="${fitDimensions?.width ?? 110}" required />
-              </label>
-              <span class="dimension-sign" aria-hidden="true">×</span>
-              <label class="field">
-                <span>Висота, мм</span>
-                <input class="input" name="height" type="number" min="1" max="2000" value="${fitDimensions?.height ?? 45}" required />
-              </label>
-            </div>
-            <fieldset class="fit-margin">
-              <legend>Запас навколо предмета</legend>
-              <div class="fit-margin__options">
-                ${([0, 5, 10] as FitMargin[])
-                  .map(
-                    (margin) => `
-                      <label>
-                        <input type="radio" name="fitMargin" value="${margin}"${fitMargin === margin ? ' checked' : ''} />
-                        <span>${margin === 0 ? 'Точно' : `+${margin} мм / бік`}</span>
-                      </label>
-                    `,
-                  )
-                  .join('')}
-              </div>
-              <p>Запас додається з обох боків кожної сторони предмета.</p>
-            </fieldset>
-            <button class="button button--primary" type="submit">Знайти коробку</button>
-            <p class="form-message" id="fit-message" aria-live="polite"></p>
-            <div class="saved-measurements" id="saved-measurements"${savedMeasurements().length ? '' : ' hidden'}>${savedMeasurementsMarkup()}</div>
-          </form>
-          <div class="fit-panel__drawing">
-            <div class="fold-lab" id="fold-lab">
-              <div class="fold-lab__head">
-                <span class="technical-label">Розгортка → коробка</span>
-                <strong id="fold-lab-size">${dimensionText(fitDimensions ?? { length: 170, width: 110, height: 45 })}</strong>
-              </div>
-              <div class="fold-stage" aria-hidden="true">
-                <div class="fold-box" id="fold-box">
-                  <span class="fold-box__panel fold-box__panel--base"><i>ваш предмет</i></span>
-                  <span class="fold-box__panel fold-box__panel--top">
-                    <span class="fold-box__panel fold-box__panel--lid"></span>
-                  </span>
-                  <span class="fold-box__panel fold-box__panel--right"></span>
-                  <span class="fold-box__panel fold-box__panel--bottom"></span>
-                  <span class="fold-box__panel fold-box__panel--left"></span>
-                </div>
-              </div>
-              <div class="fold-lab__state">
-                <span aria-hidden="true"></span>
-                <p id="fold-lab-state">Змініть будь-який розмір — розгортка плавно складеться.</p>
-              </div>
-            </div>
-          </div>
-        </div>
       </section>
 
       <section class="section catalog-section" id="catalog">
@@ -833,7 +596,7 @@ function storefrontTemplate(): string {
             <p class="eyebrow" id="catalog-ready-label"><span></span> ${visibleProducts().length} готових розмірів</p>
             <h2>Оберіть розмір,<br />не призначення.</h2>
           </div>
-          <p>Порівняйте внутрішні габарити та одразу порахуйте потрібну кількість.</p>
+          <p>Порівняйте внутрішні габарити, оберіть кількість і додайте коробку до заявки.</p>
         </div>
         <div class="catalog-toolbar reveal">
           <label class="search-field">
@@ -861,7 +624,6 @@ function storefrontTemplate(): string {
               </div>
             </div>
           </div>
-          <button class="button button--ghost button--small" id="reset-catalog" type="button">Скинути підбір</button>
         </div>
         <div class="catalog-meta">
           <p id="catalog-count" aria-live="polite"></p>
@@ -869,67 +631,6 @@ function storefrontTemplate(): string {
         <div class="product-grid" id="product-grid" aria-live="polite"></div>
         <div class="catalog-more" id="catalog-more" hidden>
           <button class="button button--ghost" id="catalog-more-button" type="button" aria-expanded="false"></button>
-        </div>
-      </section>
-
-      <section class="section calculator-section" id="calculator">
-        <div class="calculator-shell reveal">
-          <div class="calculator-copy">
-            <p class="eyebrow eyebrow--light"><span></span> Калькулятор тиражу</p>
-            <h2>Від однієї коробки<br />до 50 тисяч.</h2>
-            <p>
-              Вкажіть кількість і відразу побачите кінцеву ціну за одну коробку
-              та загальну вартість тиражу.
-            </p>
-            <div class="price-logic">
-              <div><span>1–999 шт.</span><strong>роздрібна ціна</strong></div>
-              <div><span>1 000–50 000 шт.</span><strong>оптова ціна</strong></div>
-              <div><span>Постійним клієнтам</span><strong>персональна ціна</strong></div>
-            </div>
-          </div>
-
-          <div class="calculator-card">
-            <div class="calculator-card__top">
-              <span class="technical-label">Розрахунок</span>
-              <span class="account-price-badge" id="account-price-badge">Публічна ціна</span>
-            </div>
-            <div class="field">
-              <span id="calculator-product-picker-label">Розмір коробки</span>
-              ${productPicker('calculator-product-picker', true)}
-            </div>
-            <div class="calculator-preview" id="calculator-preview">${boxDiagram(product, true)}</div>
-            <div class="quantity-block">
-              <div class="quantity-block__label">
-                <label for="quantity-input">Кількість</label>
-                <output id="quantity-output">${selectedQuantity.toLocaleString('uk-UA')} шт.</output>
-              </div>
-              <div class="quantity-control">
-                <button type="button" data-quantity-step="-100" aria-label="Зменшити кількість на 100">−</button>
-                <input id="quantity-input" type="number" min="1" max="${MAX_QUANTITY}" value="${selectedQuantity}" />
-                <button type="button" data-quantity-step="100" aria-label="Збільшити кількість на 100">+</button>
-              </div>
-              <div class="quantity-guide" aria-label="Правила ціни">
-                <span><b>1–999</b><small>роздрібна ціна</small></span>
-                <i aria-hidden="true"></i>
-                <span><b>від 1 000</b><small>оптова ціна</small></span>
-              </div>
-              <div class="quantity-presets" aria-label="Швидкий вибір кількості">
-                ${[100, 500, 1000, 5000, 10000, 50000].map((value) => `<button type="button" data-quantity="${value}">${value.toLocaleString('uk-UA')}</button>`).join('')}
-              </div>
-            </div>
-            <div class="calculation-result" aria-live="polite">
-              <div>
-                <span id="calculator-tier">Роздрібна ціна</span>
-                <strong id="calculator-unit-price">${formatMoney(publicUnitPrice(product, selectedQuantity))}<small>/ шт.</small></strong>
-              </div>
-              <div class="calculation-result__total">
-                <span>Весь тираж</span>
-                <strong id="calculator-total">${formatMoney(publicUnitPrice(product, selectedQuantity) * selectedQuantity)}</strong>
-              </div>
-            </div>
-            <div class="threshold-note" id="threshold-note"></div>
-            <button class="button button--gold button--wide" type="button" data-add-selected-to-cart>Додати до кошика</button>
-          </div>
         </div>
       </section>
 
@@ -946,8 +647,8 @@ function storefrontTemplate(): string {
             <div class="about-facts">
               <article>
                 <span>01</span>
-                <strong>Точний підбір</strong>
-                <p>Обираєте коробку за трьома габаритами, а не за умовною категорією товару.</p>
+                <strong>Точний розмір</strong>
+                <p>Кожна коробка має чіткі внутрішні габарити, а не умовну категорію товару.</p>
               </article>
               <article>
                 <span>02</span>
@@ -993,7 +694,7 @@ function storefrontTemplate(): string {
           <article class="business-card reveal">
             <span class="business-card__number">02</span>
             <h3>Великі тиражі</h3>
-            <p>Калькулятор одразу рахує замовлення до 50 000 штук. Більший тираж менеджер прорахує окремо.</p>
+            <p>Від 1 000 штук діє оптова ціна, а постійним клієнтам менеджер призначає персональну.</p>
           </article>
           <article class="business-card business-card--accent reveal">
             <span class="business-card__number">03</span>
@@ -1122,6 +823,36 @@ function storefrontTemplate(): string {
             .join('')}
         </div>
       </section>
+
+      <section class="section contacts-section" id="contacts" aria-labelledby="contacts-title">
+        <div class="contacts-intro reveal">
+          <p class="eyebrow"><span></span> Контакти</p>
+          <h2 id="contacts-title">Зв’яжіться<br />з ToffiPacks.</h2>
+          <p>Розрахуємо замовлення, підкажемо розмір і погодимо персональну ціну для постійних клієнтів.</p>
+        </div>
+        <div class="contacts-grid reveal">
+          <a class="contact-card" href="${CONTACTS.phoneHref}">
+            <span class="contact-card__label">Телефон</span>
+            <strong>${CONTACTS.phoneLabel}</strong>
+            <small>Зателефонувати</small>
+          </a>
+          <a class="contact-card" href="${CONTACTS.emailHref}">
+            <span class="contact-card__label">Пошта</span>
+            <strong>${CONTACTS.email}</strong>
+            <small>Написати листа</small>
+          </a>
+          <a class="contact-card" href="${CONTACTS.instagram}" target="_blank" rel="noopener noreferrer">
+            <span class="contact-card__label">Instagram</span>
+            <strong>@toffipacks</strong>
+            <small>Відкрити профіль</small>
+          </a>
+          <a class="contact-card" href="${CONTACTS.threads}" target="_blank" rel="noopener noreferrer">
+            <span class="contact-card__label">Threads</span>
+            <strong>@toffipacks</strong>
+            <small>Відкрити профіль</small>
+          </a>
+        </div>
+      </section>
     </main>
 
     <footer class="site-footer">
@@ -1131,13 +862,21 @@ function storefrontTemplate(): string {
       </div>
       <div class="footer-links">
         <a href="#catalog">Розміри</a>
-        <a href="#calculator">Ціни</a>
+        <a href="#contacts">Контакти</a>
         <a href="#about">Про нас</a>
         <a href="#delivery">Доставка</a>
         <a href="#request">Кошик</a>
         <a href="#account">Кабінет</a>
       </div>
       <div class="footer-meta">
+        <address class="footer-contacts">
+          <a href="${CONTACTS.phoneHref}">${CONTACTS.phoneLabel}</a>
+          <a href="${CONTACTS.emailHref}">${CONTACTS.email}</a>
+          <div class="footer-contacts__social">
+            <a href="${CONTACTS.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a>
+            <a href="${CONTACTS.threads}" target="_blank" rel="noopener noreferrer">Threads</a>
+          </div>
+        </address>
         <p>Самозбірні коробки за точним внутрішнім розміром.</p>
         <span>© 2026 ToffiPacks</span>
       </div>
@@ -1267,31 +1006,6 @@ function resetSupportConversation(): void {
 const productGrid = document.querySelector<HTMLDivElement>('#product-grid');
 const catalogCount = document.querySelector<HTMLParagraphElement>('#catalog-count');
 
-function formatMillimeters(value: number): string {
-  return new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }).format(Math.max(0, value));
-}
-
-function productFitMarkup(product: Product): string {
-  if (!fitDimensions) return '';
-  const analysis = analyzeFit(fitDimensions, product.dimensions, fitMargin);
-  if (analysis.fits) {
-    const minimumClearance = Math.min(...analysis.clearancesPerSide);
-    return `<div class="product-card__fit"><strong>Підходить</strong><span>мін. ${formatMillimeters(minimumClearance)} мм на бік</span></div>`;
-  }
-  const missingDimension = Math.max(...analysis.deficitsPerSide) * 2;
-  return `<div class="product-card__fit is-near"><strong>Найближчий розмір</strong><span>бракує до ${formatMillimeters(missingDimension)} мм</span></div>`;
-}
-
-function productDialogFitNotice(product: Product): string {
-  if (!fitDimensions) return '';
-  const analysis = analyzeFit(fitDimensions, product.dimensions, fitMargin);
-  if (analysis.fits) {
-    return `<div class="product-modal__fit is-fit"><strong>Коробка підходить</strong><span>${fitMarginLabel(fitMargin)} враховано у підборі.</span></div>`;
-  }
-  const missingDimension = Math.max(...analysis.deficitsPerSide) * 2;
-  return `<div class="product-modal__fit is-warning" role="status"><strong>Цей розмір замалий</strong><span>Бракує до ${formatMillimeters(missingDimension)} мм для обраного запасу. Додайте лише після ручної перевірки.</span></div>`;
-}
-
 function productCard(product: Product): string {
   const account = currentAccount();
   const retail = publicUnitPrice(product, 1);
@@ -1308,7 +1022,6 @@ function productCard(product: Product): string {
       </div>
       <div class="product-card__visual">${boxDiagram(product, true)}</div>
       <h3>${dimensionText(product.dimensions)}</h3>
-      ${productFitMarkup(product)}
       <div class="product-card__prices">
         ${
           partner !== null
@@ -1346,7 +1059,6 @@ function productDialogContent(product: Product): string {
       <div class="product-modal__content">
         <p class="eyebrow"><span></span> Внутрішній розмір</p>
         <h2 id="product-dialog-title">${dimensionText(product.dimensions)}</h2>
-        ${productDialogFitNotice(product)}
 
         <div class="product-modal__rules">
           <div><span>1–999 шт.</span><strong>${formatMoney(publicUnitPrice(product, 1))} / шт.</strong></div>
@@ -1375,7 +1087,6 @@ function productDialogContent(product: Product): string {
 
         <div class="product-modal__actions">
           <button class="button button--primary" type="button" data-product-to-cart>Додати до кошика</button>
-          <button class="button button--ghost" type="button" data-product-to-calculator>Відкрити калькулятор</button>
         </div>
       </div>
     </div>
@@ -1449,9 +1160,7 @@ function filteredProducts(): Product[] {
   const normalizedSearch = catalogSearch.trim().toLocaleLowerCase('uk-UA');
   const result = products.filter((product) => {
     const searchable = `${product.number} ${product.name} ${dimensionText(product.dimensions)}`.toLocaleLowerCase('uk-UA');
-    const matchesSearch = !normalizedSearch || searchable.includes(normalizedSearch);
-    const matchesDimensions = !fitDimensions || analyzeFit(fitDimensions, product.dimensions, fitMargin).fits;
-    return matchesSearch && matchesDimensions;
+    return !normalizedSearch || searchable.includes(normalizedSearch);
   });
 
   return result.sort((first, second) => {
@@ -1459,24 +1168,6 @@ function filteredProducts(): Product[] {
     if (catalogSort === 'number') return first.number.localeCompare(second.number, 'uk-UA', { numeric: true });
     return productVolume(first) - productVolume(second);
   });
-}
-
-function nearestProducts(): Product[] {
-  if (!fitDimensions) return [];
-  const normalizedSearch = catalogSearch.trim().toLocaleLowerCase('uk-UA');
-  return visibleProducts()
-    .filter((product) => {
-      const searchable = `${product.number} ${product.name} ${dimensionText(product.dimensions)}`.toLocaleLowerCase('uk-UA');
-      return !normalizedSearch || searchable.includes(normalizedSearch);
-    })
-    .map((product) => {
-      const analysis = analyzeFit(fitDimensions as Dimensions, product.dimensions, fitMargin);
-      const deficit = analysis.deficitsPerSide.reduce((sum, value) => sum + value, 0);
-      return { product, deficit };
-    })
-    .sort((first, second) => first.deficit - second.deficit || productVolume(first.product) - productVolume(second.product))
-    .slice(0, 3)
-    .map(({ product }) => product);
 }
 
 function replaceCatalogMarkup(markup: string): void {
@@ -1540,27 +1231,23 @@ function renderCatalog(loading = false): void {
   }
 
   const result = filteredProducts();
-  const fitNote = fitDimensions ? ` · предмет ${dimensionText(fitDimensions)} · ${fitMarginLabel(fitMargin)}` : '';
-  catalogCount.textContent = `${result.length} із ${visibleProducts().length} розмірів${fitNote}`;
+  catalogCount.textContent = `${result.length} із ${visibleProducts().length} розмірів`;
   if (!result.length) {
-    const nearest = nearestProducts();
     replaceCatalogMarkup(`
-      <div class="empty-state${nearest.length ? ' empty-state--nearest' : ''}">
+      <div class="empty-state">
         <div class="empty-state__box" aria-hidden="true"></div>
         <h3>Готового розміру немає.</h3>
-        <p>${fitMargin ? `Із запасом ${fitMarginLabel(fitMargin)} точного варіанта немає. Найближчі коробки нижче замалі — це позначено окремо.` : 'Змініть габарити предмета або залиште заявку з потрібним розміром.'}</p>
+        <p>Змініть запит або залиште заявку з потрібним розміром.</p>
         <div class="empty-state__actions">
-          ${fitMargin ? '<button class="button button--ghost" type="button" data-use-tight-fit>Показати без запасу</button>' : ''}
           <a class="button button--primary" href="#request">Описати свій розмір</a>
         </div>
-        ${nearest.length ? `<div class="nearest-results"><div class="nearest-results__head"><strong>Найближчі готові розміри</strong><span>Вони не відповідають обраному запасу</span></div><div class="nearest-results__grid">${nearest.map(productCard).join('')}</div></div>` : ''}
       </div>
     `);
     if (more) more.hidden = true;
     return;
   }
   const isMobile = window.matchMedia('(max-width: 680px)').matches;
-  const canCollapse = isMobile && !catalogSearch.trim() && !fitDimensions && result.length > 4;
+  const canCollapse = isMobile && !catalogSearch.trim() && result.length > 4;
   const visibleResult = canCollapse && !catalogExpanded ? result.slice(0, 4) : result;
   replaceCatalogMarkup(visibleResult.map(productCard).join(''));
   if (more && moreButton) {
@@ -1576,201 +1263,21 @@ function queueCatalogRender(): void {
   catalogTimer = window.setTimeout(() => renderCatalog(false), catalogHasRendered ? 150 : 320);
 }
 
-function syncProductPickers(rebuildOptions = false): void {
-  const product = selectedProduct();
-  document.querySelectorAll<HTMLElement>('[data-product-picker]').forEach((picker) => {
-    picker.dataset.value = product.id;
-    const number = picker.querySelector<HTMLElement>('.product-picker__value b');
-    const dimensions = picker.querySelector<HTMLElement>('.product-picker__value span');
-    if (number) number.textContent = `№${product.number}`;
-    if (dimensions) dimensions.textContent = dimensionText(product.dimensions);
-
-    const menu = picker.querySelector<HTMLElement>('.product-picker__menu');
-    if (menu && rebuildOptions) menu.innerHTML = productPickerOptions();
-    picker.querySelectorAll<HTMLButtonElement>('[data-product-picker-value]').forEach((option) => {
-      option.setAttribute('aria-selected', String(option.dataset.productPickerValue === product.id));
-    });
-  });
-}
-
-function closeProductPicker(picker: HTMLElement, restoreFocus = false): void {
-  const trigger = picker.querySelector<HTMLButtonElement>('[data-product-picker-trigger]');
-  const menu = picker.querySelector<HTMLElement>('.product-picker__menu');
-  picker.classList.remove('is-open');
-  trigger?.setAttribute('aria-expanded', 'false');
-  window.setTimeout(() => {
-    if (menu && !picker.classList.contains('is-open')) menu.hidden = true;
-  }, 190);
-  if (restoreFocus) trigger?.focus();
-}
-
-function closeProductPickers(except?: HTMLElement): void {
-  document.querySelectorAll<HTMLElement>('[data-product-picker].is-open').forEach((picker) => {
-    if (picker !== except) closeProductPicker(picker);
-  });
-}
-
-function openProductPicker(picker: HTMLElement, focusSelected = false): void {
-  closeProductPickers(picker);
-  const trigger = picker.querySelector<HTMLButtonElement>('[data-product-picker-trigger]');
-  const menu = picker.querySelector<HTMLElement>('.product-picker__menu');
-  if (!trigger || !menu) return;
-  menu.hidden = false;
-  trigger.setAttribute('aria-expanded', 'true');
-  window.requestAnimationFrame(() => {
-    picker.classList.add('is-open');
-    const selected = picker.querySelector<HTMLButtonElement>('[data-product-picker-value][aria-selected="true"]');
-    selected?.scrollIntoView({ block: 'nearest' });
-    if (focusSelected) selected?.focus();
-  });
-}
-
-function toggleProductPicker(picker: HTMLElement): void {
-  if (picker.classList.contains('is-open')) closeProductPicker(picker);
-  else openProductPicker(picker);
-}
-
-function renderCalculator(): void {
-  const product = selectedProduct();
-  const account = currentAccount();
-  const calculatedUnit = unitPrice(product, selectedQuantity, account);
-  const total = calculatedUnit * selectedQuantity;
-  const tier = priceTypeLabel(selectedQuantity, account, product);
-  const hasPersonalPrice = personalUnitPrice(product, account) !== null;
-  const visibleTier = hasPersonalPrice ? 'Твоя ціна' : tier;
-
-  syncProductPickers();
-  document.querySelectorAll<HTMLInputElement>('#quantity-input, #hero-quantity-input, #modal-quantity-input').forEach((input) => {
-    input.value = String(selectedQuantity);
-  });
-
-  const output = document.querySelector<HTMLOutputElement>('#quantity-output');
-  if (output) output.value = `${selectedQuantity.toLocaleString('uk-UA')} шт.`;
-
-  const preview = document.querySelector<HTMLDivElement>('#calculator-preview');
-  if (preview) {
-    preview.classList.remove('is-changing');
-    void preview.offsetWidth;
-    preview.classList.add('is-changing');
-    preview.innerHTML = boxDiagram(product, true);
-  }
-
-  const tierElement = document.querySelector<HTMLElement>('#calculator-tier');
-  if (tierElement) tierElement.textContent = visibleTier;
-  const unitElement = document.querySelector<HTMLElement>('#calculator-unit-price');
-  if (unitElement) unitElement.innerHTML = `${formatMoney(calculatedUnit)}<small>/ шт.</small>`;
-  const totalElement = document.querySelector<HTMLElement>('#calculator-total');
-  if (totalElement) totalElement.textContent = formatMoney(total);
-
-  const heroTier = document.querySelector<HTMLElement>('#hero-price-label');
-  if (heroTier) heroTier.textContent = visibleTier;
-  const heroTotal = document.querySelector<HTMLElement>('#hero-total');
-  if (heroTotal) heroTotal.textContent = formatMoney(total);
-  const heroUnit = document.querySelector<HTMLElement>('#hero-unit');
-  if (heroUnit) heroUnit.textContent = `${formatMoney(calculatedUnit)} / шт.`;
-
-  const badge = document.querySelector<HTMLElement>('#account-price-badge');
-  if (badge) {
-    badge.textContent = hasPersonalPrice ? 'Твоя ціна' : 'Публічна ціна';
-    badge.classList.toggle('is-partner', hasPersonalPrice);
-  }
-
-  const priceSignature = `${product.id}:${hasPersonalPrice ? 'personal' : 'public'}`;
-  [document.querySelector<HTMLElement>('.calculation-result'), document.querySelector<HTMLElement>('.hero-calculator__result')]
-    .filter((element): element is HTMLElement => Boolean(element))
-    .forEach((element) => {
-      element.classList.toggle('is-personal-price', hasPersonalPrice);
-      if (element.dataset.priceSignature === priceSignature) return;
-      element.dataset.priceSignature = priceSignature;
-      if (!hasPersonalPrice || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      element.classList.remove('is-price-revealing');
-      void element.offsetWidth;
-      element.classList.add('is-price-revealing');
-    });
-
-  const threshold = document.querySelector<HTMLElement>('#threshold-note');
-  if (threshold) {
-    if (personalUnitPrice(product, account) !== null) {
-      threshold.innerHTML = `<strong>Ваша персональна ціна:</strong> ${formatMoney(calculatedUnit)} за одиницю незалежно від тиражу.`;
-    } else if (selectedQuantity < WHOLESALE_FROM) {
-      const missing = WHOLESALE_FROM - selectedQuantity;
-      const wholesaleTotal = publicUnitPrice(product, WHOLESALE_FROM) * WHOLESALE_FROM;
-      threshold.innerHTML = `Ще <strong>${missing.toLocaleString('uk-UA')} шт.</strong> до оптового тарифу. 1000 шт. коштуватимуть ${formatMoney(wholesaleTotal)}.`;
-    } else {
-      threshold.innerHTML = `<strong>Оптовий тариф активний.</strong> Економія проти роздрібної ціни — ${formatMoney(selectedQuantity)} на всьому тиражі.`;
-    }
-  }
-
-  document.querySelectorAll<HTMLButtonElement>('[data-quantity]').forEach((button) => {
-    button.classList.toggle('is-active', Number(button.dataset.quantity) === selectedQuantity);
-  });
+function renderPricing(): void {
   renderCart();
   updateProductDialog();
 }
 
-function selectProduct(productId: string, scrollToCalculator = false): void {
+function selectProduct(productId: string): void {
   if (!visibleProducts().some((product) => product.id === productId)) return;
   selectedProductId = productId;
   renderCatalog(false);
-  renderCalculator();
-  if (scrollToCalculator) {
-    document.querySelector('#calculator')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+  renderPricing();
 }
 
 function setQuantity(value: number): void {
   selectedQuantity = clampQuantity(value);
-  renderCalculator();
-}
-
-function updateFoldLab(folded = false): void {
-  const form = document.querySelector<HTMLFormElement>('#fit-form');
-  const foldBox = document.querySelector<HTMLElement>('#fold-box');
-  const size = document.querySelector<HTMLElement>('#fold-lab-size');
-  const state = document.querySelector<HTMLElement>('#fold-lab-state');
-  if (!form || !foldBox || !size || !state) return;
-  const data = new FormData(form);
-  const dimensions: Dimensions = {
-    length: Math.max(1, Number(data.get('length')) || 1),
-    width: Math.max(1, Number(data.get('width')) || 1),
-    height: Math.max(1, Number(data.get('height')) || 1),
-  };
-  const largest = Math.max(dimensions.length, dimensions.width, dimensions.height);
-  const scale = 178 / largest;
-  const panelLength = Math.max(112, Math.min(190, dimensions.length * scale));
-  const panelWidth = Math.max(68, Math.min(122, dimensions.width * scale));
-  const panelHeight = Math.max(34, Math.min(78, dimensions.height * scale));
-  foldBox.style.setProperty('--fold-length', `${panelLength}px`);
-  foldBox.style.setProperty('--fold-width', `${panelWidth}px`);
-  foldBox.style.setProperty('--fold-height', `${panelHeight}px`);
-  size.textContent = dimensionText(dimensions);
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  window.clearTimeout(foldAnimationTimer);
-  window.clearTimeout(foldCompleteTimer);
-  if (folded) {
-    if (!foldBox.classList.contains('is-folding-pending')) {
-      const needsUnfold = foldBox.classList.contains('is-folded');
-      foldBox.dataset.refold = needsUnfold ? 'true' : 'false';
-      foldBox.classList.add('is-folding-pending');
-      foldBox.classList.remove('is-folded', 'is-fold-complete');
-    }
-    state.textContent = 'Розгортку оновлено. Готуємо складання…';
-    foldAnimationTimer = window.setTimeout(() => {
-      foldBox.classList.remove('is-folding-pending');
-      foldBox.classList.add('is-folded');
-      state.textContent = `Складаємо коробку під ${dimensionText(dimensions)}.`;
-      foldCompleteTimer = window.setTimeout(() => {
-        foldBox.classList.add('is-fold-complete');
-        foldBox.removeAttribute('data-refold');
-        state.textContent = `Готово · внутрішній розмір ${dimensionText(dimensions)}.`;
-        foldBox.dispatchEvent(new Event('foldcomplete'));
-      }, reduceMotion ? 0 : 2080);
-    }, reduceMotion ? 0 : foldBox.dataset.refold === 'true' ? 940 : 620);
-  } else {
-    foldBox.classList.remove('is-folded', 'is-folding-pending', 'is-fold-complete');
-    foldBox.removeAttribute('data-refold');
-    state.textContent = 'Змініть будь-який розмір — розгортка плавно складеться.';
-  }
+  renderPricing();
 }
 
 function animateCartAddition(origin: HTMLElement | null, product: Product): void {
@@ -1846,7 +1353,7 @@ function cartStackMarkup(storedCart: CartItem[], cartTotal: number): string {
       const volume = Math.cbrt(productVolume(product));
       const width = Math.max(128, Math.min(204, 116 + volume * 0.55));
       return `
-        <span class="cart-stack__box" style="--stack-index:${index};--stack-width:${Math.round(width)}px">
+        <span class="cart-stack__box" data-stack-index="${index}" data-stack-width="${Math.round(width)}">
           <span class="cart-stack__lid"></span>
           <span class="cart-stack__front">
             <i>№${escapeHtml(product.number)}</i>
@@ -1956,6 +1463,11 @@ function renderCart(): void {
       <button type="button" data-clear-cart>Очистити кошик</button>
     </div>
   `;
+  // CSS-змінні задаємо через CSSOM, а не атрибутом style: так сторінка працює під суворою CSP.
+  container.querySelectorAll<HTMLElement>('[data-stack-index]').forEach((box) => {
+    box.style.setProperty('--stack-index', box.dataset.stackIndex ?? '0');
+    box.style.setProperty('--stack-width', `${box.dataset.stackWidth ?? 0}px`);
+  });
 }
 
 function repeatOrder(orderId: string): void {
@@ -2012,8 +1524,6 @@ function accountPageContent(): string {
       .map((part) => part[0])
       .join('')
       .toLocaleUpperCase('uk-UA');
-    const product = selectedProduct();
-    const personalPrice = unitPrice(product, selectedQuantity, account);
     const personalPriceProducts = visibleProducts().flatMap((item) => {
       const price = personalUnitPrice(item, account);
       return price === null ? [] : [{ product: item, price }];
@@ -2038,7 +1548,7 @@ function accountPageContent(): string {
           <div class="account-price-card${hasPersonalPrices ? ' is-partner' : ''}">
             <span>Ваші ціни</span>
             <strong>${hasPersonalPrices ? 'Персональні ціни активні' : 'Стандартні ціни'}</strong>
-            <p>${hasPersonalPrices ? `Окремі ціни застосовано для ${personalPriceCount} розмірів у каталозі, калькуляторі та кошику.` : 'Усі суми показані одразу в кінцевому вигляді.'}</p>
+            <p>${hasPersonalPrices ? `Окремі ціни застосовано для ${personalPriceCount} розмірів у каталозі та кошику.` : 'Усі суми показані одразу в кінцевому вигляді.'}</p>
           </div>
         </section>
 
@@ -2110,20 +1620,12 @@ function accountPageContent(): string {
                         `;
                       })
                       .join('')
-                  : '<div class="account-empty"><strong>Заявок ще немає.</strong><p>Оберіть розмір, порахуйте тираж і збережіть першу заявку.</p><a class="button button--primary" href="#catalog">До каталогу</a></div>'
+                  : '<div class="account-empty"><strong>Заявок ще немає.</strong><p>Оберіть розмір, вкажіть кількість і збережіть першу заявку.</p><a class="button button--primary" href="#catalog">До каталогу</a></div>'
               }
             </div>
           </section>
 
           <aside class="account-sidebar">
-            <article class="account-quick-order">
-              <p class="technical-label">Швидкий розрахунок</p>
-              <div class="account-quick-order__box">${boxDiagram(product, false)}</div>
-              <span>Коробка №${escapeHtml(product.number)}</span>
-              <h3>${dimensionText(product.dimensions)}</h3>
-              <div><span>${selectedQuantity.toLocaleString('uk-UA')} шт. · ${personalUnitPrice(product, account) !== null ? 'ваша ціна' : 'ціна на сайті'}</span><strong>${formatMoney(personalPrice * selectedQuantity)}</strong></div>
-              <button class="button button--gold button--wide" type="button" data-add-selected-to-cart>Додати до кошика</button>
-            </article>
             <article class="account-profile-card">
               <div><p class="technical-label">Профіль</p><button class="text-link" type="button" data-edit-profile>Дані клієнта</button></div>
               <dl>
@@ -2133,15 +1635,6 @@ function accountPageContent(): string {
               </dl>
               ${account.role === 'admin' ? '<a class="button button--ghost button--wide" href="#admin">Відкрити адмінку</a>' : ''}
             </article>
-            ${
-              savedMeasurements().length
-                ? `<article class="account-measurements"><div><p class="technical-label">Збережені розміри</p><span>${savedMeasurements().length} останніх</span></div><div class="account-measurements__list">${savedMeasurements()
-                    .map(
-                      (measurement) => `<button type="button" data-saved-measurement="${escapeHtml(measurement.id)}"><strong>${dimensionText(measurement.dimensions)}</strong><span>${fitMarginLabel(measurement.margin)}</span></button>`,
-                    )
-                    .join('')}</div></article>`
-                : ''
-            }
           </aside>
         </div>
       </div>
@@ -2196,7 +1689,8 @@ function profileEditorMarkup(account: Account): string {
         <label class="field"><span>Ім’я *</span><input class="input" name="name" value="${escapeHtml(account.name)}" autocomplete="name" required /></label>
         <label class="field"><span>Телефон *</span><input class="input" name="phone" type="tel" inputmode="tel" autocomplete="tel" value="${escapeHtml(account.phone)}" pattern="[+]?380[0-9]{9}" required /></label>
         <label class="field"><span>Компанія</span><input class="input" name="company" value="${escapeHtml(account.company)}" autocomplete="organization" /></label>
-        <label class="field"><span>Новий пароль</span><input class="input" name="password" type="password" minlength="8" autocomplete="new-password" placeholder="Залиште порожнім, щоб не змінювати" /></label>
+        <label class="field"><span>Новий пароль</span><input class="input" name="password" type="password" minlength="8" maxlength="200" autocomplete="new-password" placeholder="Залиште порожнім, щоб не змінювати" /></label>
+        <label class="field"><span>Поточний пароль</span><input class="input" name="currentPassword" type="password" maxlength="200" autocomplete="current-password" placeholder="Потрібен для зміни телефону або пароля" /></label>
         <div class="form-status" data-profile-status aria-live="polite"></div>
         <div class="profile-editor__actions">
           <button class="button button--ghost" type="button" data-close-profile>Скасувати</button>
@@ -2241,6 +1735,22 @@ async function handleProfileSave(form: HTMLFormElement): Promise<void> {
     return;
   }
   const password = String(data.get('password') ?? '');
+  const currentPassword = String(data.get('currentPassword') ?? '');
+  const changesCredentials = Boolean(password) || phoneKey(phone) !== phoneKey(current.phone);
+  if (changesCredentials && !currentPassword) {
+    if (status) {
+      status.className = 'form-status is-error';
+      status.textContent = 'Щоб змінити телефон або пароль, вкажіть поточний пароль.';
+    }
+    return;
+  }
+  if (!backendEnabled && changesCredentials && current.password !== currentPassword) {
+    if (status) {
+      status.className = 'form-status is-error';
+      status.textContent = 'Поточний пароль невірний.';
+    }
+    return;
+  }
   if (backendEnabled) {
     try {
       const updatedAccount = await backendApi.updateMe({
@@ -2248,12 +1758,13 @@ async function handleProfileSave(form: HTMLFormElement): Promise<void> {
         phone,
         company: String(data.get('company') ?? '').trim(),
         ...(password ? { password } : {}),
+        ...(changesCredentials ? { currentPassword } : {}),
       });
       cacheAccount(updatedAccount);
       document.querySelector<HTMLDialogElement>('#profile-dialog')?.close();
       renderAccountButton();
       renderAccountPage();
-      renderCalculator();
+      renderPricing();
       renderCatalog(false);
     } catch (error) {
       if (status) {
@@ -2278,7 +1789,7 @@ async function handleProfileSave(form: HTMLFormElement): Promise<void> {
   document.querySelector<HTMLDialogElement>('#profile-dialog')?.close();
   renderAccountButton();
   renderAccountPage();
-  renderCalculator();
+  renderPricing();
   renderCatalog(false);
 }
 
@@ -2332,7 +1843,7 @@ async function handleLogin(form: HTMLFormElement, adminOnly = false): Promise<vo
     return;
   }
   renderAccountButton();
-  renderCalculator();
+  renderPricing();
   renderCatalog(false);
   if (adminOnly) {
     renderAdmin();
@@ -2358,7 +1869,7 @@ async function handleRegister(form: HTMLFormElement): Promise<void> {
       cacheAccount(account);
       writeStorage(STORAGE.orders, []);
       renderAccountButton();
-      renderCalculator();
+      renderPricing();
       renderCatalog(false);
       renderAccountPage();
       window.location.hash = 'account';
@@ -2388,7 +1899,7 @@ async function handleRegister(form: HTMLFormElement): Promise<void> {
   writeStorage(STORAGE.accounts, existingAccounts);
   localStorage.setItem(STORAGE.session, account.id);
   renderAccountButton();
-  renderCalculator();
+  renderPricing();
   renderCatalog(false);
   renderAccountPage();
   window.location.hash = 'account';
@@ -2974,7 +2485,7 @@ function adminClientsPage(clients: Account[]): string {
                 <article class="client-card" data-admin-client data-search="${escapeHtml(`${client.name} ${client.company} ${client.phone}`.toLocaleLowerCase('uk-UA'))}">
                   <div class="client-row">
                     <div class="client-row__identity"><strong>${escapeHtml(client.name)}</strong><span>${escapeHtml(client.company || 'Без компанії')}</span><a href="tel:${escapeHtml(client.phone)}">${escapeHtml(client.phone)}</a></div>
-                    <label class="partner-toggle"><input type="checkbox" data-partner-toggle="${client.id}"${client.partner ? ' checked' : ''} /><span>${client.partner ? 'Постійний' : 'Звичайний'}</span></label>
+                    <label class="partner-toggle"><input type="checkbox" data-partner-toggle="${escapeHtml(client.id)}"${client.partner ? ' checked' : ''} /><span>${client.partner ? 'Постійний' : 'Звичайний'}</span></label>
                     <button class="client-prices-toggle${expanded ? ' is-open' : ''}" type="button" data-client-prices-toggle="${escapeHtml(client.id)}" aria-expanded="${expanded}" aria-controls="client-prices-${escapeHtml(client.id)}">
                       <span><strong>${priceCount} із ${catalogItems().length}</strong><small>цін налаштовано</small></span>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
@@ -3007,7 +2518,7 @@ function adminProductList(): string {
   return products
     .map(
       (product) => `
-        <article class="admin-product-card${product.active ? '' : ' is-hidden'}" data-admin-product="${product.id}">
+        <article class="admin-product-card${product.active ? '' : ' is-hidden'}" data-admin-product="${escapeHtml(product.id)}">
           <div class="admin-product-card__visual">${boxDiagram(product, false)}</div>
           <div class="admin-product-card__content">
             <div class="admin-product-card__top"><span>№${escapeHtml(product.number)}</span><b>${product.active ? 'На сайті' : 'Приховано'}</b></div>
@@ -3018,9 +2529,9 @@ function adminProductList(): string {
               <div><dt>від 1000 шт.</dt><dd>${formatMoney(publicUnitPrice(product, WHOLESALE_FROM))}</dd></div>
             </dl>
             <div class="admin-product-card__actions">
-              <button class="button button--primary button--small" type="button" data-edit-product="${product.id}">Редагувати</button>
-              <button class="button button--ghost button--small" type="button" data-toggle-product="${product.id}">${product.active ? 'Приховати' : 'Показати'}</button>
-              <button class="admin-danger-link" type="button" data-delete-product="${product.id}">Видалити</button>
+              <button class="button button--primary button--small" type="button" data-edit-product="${escapeHtml(product.id)}">Редагувати</button>
+              <button class="button button--ghost button--small" type="button" data-toggle-product="${escapeHtml(product.id)}">${product.active ? 'Приховати' : 'Показати'}</button>
+              <button class="admin-danger-link" type="button" data-delete-product="${escapeHtml(product.id)}">Видалити</button>
             </div>
           </div>
         </article>
@@ -3225,13 +2736,12 @@ function refreshProductSurfaces(): void {
   const available = visibleProducts();
   if (!available.length) return;
   if (!available.some((product) => product.id === selectedProductId)) selectedProductId = available[0].id;
-  syncProductPickers(true);
   const heroCount = document.querySelector<HTMLElement>('#hero-product-count');
   if (heroCount) heroCount.textContent = String(available.length);
   const catalogLabel = document.querySelector<HTMLElement>('#catalog-ready-label');
   if (catalogLabel) catalogLabel.innerHTML = `<span></span> ${available.length} готових розмірів`;
   renderCatalog(false);
-  renderCalculator();
+  renderPricing();
   renderCart();
 }
 
@@ -3250,7 +2760,7 @@ function productEditorMarkup(product?: ManagedProduct): string {
     <div class="admin-product-editor">
       <p class="eyebrow"><span></span> ${isEditing ? 'Редагування товару' : 'Новий товар'}</p>
       <h2 id="admin-product-dialog-title">${isEditing ? `Коробка №${escapeHtml(model.number)}` : 'Додати коробку'}</h2>
-      <p>Після збереження товар одразу оновиться в каталозі та калькуляторі.</p>
+      <p>Після збереження товар одразу оновиться в каталозі.</p>
       <form id="admin-product-form" novalidate>
         <input type="hidden" name="productId" value="${escapeHtml(model.id)}" />
         <div class="admin-editor-grid admin-editor-grid--identity">
@@ -3429,8 +2939,6 @@ interface BackupPayload {
   orders: Order[];
   products: ManagedProduct[];
   cart: CartItem[];
-  measurements: SavedMeasurement[];
-  fit: FitState | null;
 }
 
 function backupPayload(): BackupPayload {
@@ -3441,8 +2949,6 @@ function backupPayload(): BackupPayload {
     orders: orders(),
     products: catalogItems(),
     cart: cartItems(),
-    measurements: savedMeasurements(),
-    fit: fitDimensions ? { dimensions: fitDimensions, margin: fitMargin } : null,
   };
 }
 
@@ -3496,11 +3002,6 @@ async function handleBackupImport(input: HTMLInputElement): Promise<void> {
     writeStorage(STORAGE.orders, parsed.orders);
     writeStorage(STORAGE.products, parsed.products);
     writeStorage(STORAGE.cart, Array.isArray(parsed.cart) ? parsed.cart : []);
-    writeStorage(STORAGE.measurements, Array.isArray(parsed.measurements) ? parsed.measurements : []);
-    if (parsed.fit) writeStorage(STORAGE.fit, parsed.fit);
-    else localStorage.removeItem(STORAGE.fit);
-    fitDimensions = parsed.fit?.dimensions ?? null;
-    fitMargin = parsed.fit?.margin === 5 || parsed.fit?.margin === 10 ? parsed.fit.margin : 0;
     if (!accounts().some((account) => account.id === localStorage.getItem(STORAGE.session))) {
       localStorage.removeItem(STORAGE.session);
     }
@@ -3729,55 +3230,6 @@ document.querySelector<HTMLAnchorElement>('.site-header .brand[href="#top"]')?.a
   });
 });
 
-document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const form = event.currentTarget as HTMLFormElement;
-  form.classList.add('was-validated');
-  const message = document.querySelector<HTMLParagraphElement>('#fit-message');
-  if (!form.reportValidity()) {
-    if (message) {
-      message.textContent = 'Вкажіть три додатні розміри.';
-      message.className = 'form-message is-error';
-    }
-    return;
-  }
-  const data = new FormData(form);
-  fitDimensions = {
-    length: Number(data.get('length')),
-    width: Number(data.get('width')),
-    height: Number(data.get('height')),
-  };
-  const requestedMargin = Number(data.get('fitMargin'));
-  fitMargin = requestedMargin === 5 || requestedMargin === 10 ? requestedMargin : 0;
-  rememberMeasurement(fitDimensions, fitMargin);
-  const foldBox = document.querySelector<HTMLElement>('#fold-box');
-  const foldIsReady = foldBox?.classList.contains('is-fold-complete') ?? false;
-  const foldIsPending = foldBox?.classList.contains('is-folding-pending') ?? false;
-  if (!foldIsReady && !foldIsPending) updateFoldLab(true);
-  catalogExpanded = false;
-  if (message) {
-    message.textContent = `Розміри застосовано · ${fitMarginLabel(fitMargin)}.`;
-    message.className = 'form-message is-success';
-  }
-  queueCatalogRender();
-  const scrollToCatalog = (): void => {
-    document.querySelector('#catalog')?.scrollIntoView({ behavior: 'smooth' });
-  };
-  if (foldIsReady) {
-    window.setTimeout(scrollToCatalog, 180);
-  } else if (foldBox) {
-    const fallback = window.setTimeout(scrollToCatalog, 3200);
-    foldBox.addEventListener('foldcomplete', () => {
-      window.clearTimeout(fallback);
-      window.setTimeout(scrollToCatalog, 140);
-    }, { once: true });
-  }
-});
-
-document.querySelector<HTMLFormElement>('#fit-form')?.addEventListener('input', () => {
-  updateFoldLab(true);
-});
-
 document.querySelector<HTMLInputElement>('#catalog-search')?.addEventListener('input', (event) => {
   catalogSearch = (event.currentTarget as HTMLInputElement).value;
   catalogExpanded = false;
@@ -3857,19 +3309,6 @@ document.addEventListener('click', (event) => {
   if (!catalogSortControl?.contains(event.target as Node)) closeCatalogSort();
 });
 
-document.querySelector<HTMLButtonElement>('#reset-catalog')?.addEventListener('click', () => {
-  fitDimensions = null;
-  fitMargin = 0;
-  catalogSearch = '';
-  catalogExpanded = false;
-  const search = document.querySelector<HTMLInputElement>('#catalog-search');
-  if (search) search.value = '';
-  const message = document.querySelector<HTMLParagraphElement>('#fit-message');
-  if (message) message.textContent = '';
-  localStorage.removeItem(STORAGE.fit);
-  queueCatalogRender();
-});
-
 document.querySelector<HTMLButtonElement>('#catalog-more-button')?.addEventListener('click', () => {
   catalogExpanded = !catalogExpanded;
   renderCatalog(false);
@@ -3877,14 +3316,6 @@ document.querySelector<HTMLButtonElement>('#catalog-more-button')?.addEventListe
 });
 
 window.addEventListener('resize', () => renderCatalog(false));
-
-document.querySelector<HTMLInputElement>('#quantity-input')?.addEventListener('input', (event) => {
-  setQuantity(Number((event.currentTarget as HTMLInputElement).value));
-});
-
-document.querySelector<HTMLInputElement>('#hero-quantity-input')?.addEventListener('input', (event) => {
-  setQuantity(Number((event.currentTarget as HTMLInputElement).value));
-});
 
 document.querySelector<HTMLFormElement>('#request-form')?.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -3909,23 +3340,6 @@ document.addEventListener('click', (event) => {
     closeSupportPanel(false);
     return;
   }
-
-  const productPickerOption = target.closest<HTMLButtonElement>('[data-product-picker-value]');
-  if (productPickerOption?.dataset.productPickerValue) {
-    const picker = productPickerOption.closest<HTMLElement>('[data-product-picker]');
-    if (picker) closeProductPicker(picker, true);
-    selectProduct(productPickerOption.dataset.productPickerValue);
-    return;
-  }
-
-  const productPickerTrigger = target.closest<HTMLButtonElement>('[data-product-picker-trigger]');
-  if (productPickerTrigger) {
-    const picker = productPickerTrigger.closest<HTMLElement>('[data-product-picker]');
-    if (picker) toggleProductPicker(picker);
-    return;
-  }
-
-  if (!target.closest('[data-product-picker]')) closeProductPickers();
 
   if (!target.closest('[data-order-status-control]')) closeOrderStatusMenus();
   if (!target.closest('[data-admin-calendar]')) closeAdminCalendar();
@@ -3998,29 +3412,6 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  const savedMeasurementButton = target.closest<HTMLButtonElement>('[data-saved-measurement]');
-  if (savedMeasurementButton?.dataset.savedMeasurement) {
-    const measurement = savedMeasurements().find((item) => item.id === savedMeasurementButton.dataset.savedMeasurement);
-    if (measurement) applySavedMeasurement(measurement);
-    return;
-  }
-
-  if (target.closest('[data-clear-measurements]')) {
-    localStorage.removeItem(STORAGE.measurements);
-    renderSavedMeasurements();
-    renderAccountPage();
-    return;
-  }
-
-  if (target.closest('[data-use-tight-fit]') && fitDimensions) {
-    fitMargin = 0;
-    rememberMeasurement(fitDimensions, fitMargin);
-    const marginInput = document.querySelector<HTMLInputElement>('#fit-form input[name="fitMargin"][value="0"]');
-    if (marginInput) marginInput.checked = true;
-    queueCatalogRender();
-    return;
-  }
-
   const productTrigger = target.closest<HTMLElement>('[data-open-product]');
   if (productTrigger?.dataset.openProduct) {
     openProductDialog(productTrigger.dataset.openProduct);
@@ -4043,12 +3434,6 @@ document.addEventListener('click', (event) => {
   if (modalCartButton) {
     addToCart(activeProductDialogId ?? selectedProductId, selectedQuantity, modalCartButton);
     closeProductDialog();
-    return;
-  }
-
-  const selectedCartButton = target.closest<HTMLElement>('[data-add-selected-to-cart]');
-  if (selectedCartButton) {
-    addToCart(selectedProductId, selectedQuantity, selectedCartButton);
     return;
   }
 
@@ -4089,14 +3474,6 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (target.closest('[data-product-to-calculator]')) {
-    closeProductDialog(() => {
-      window.location.hash = 'calculator';
-      document.querySelector('#calculator')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    return;
-  }
-
   const closeButton = target.closest<HTMLElement>('[data-close-dialog]');
   if (closeButton) {
     closeProductDialog();
@@ -4131,7 +3508,7 @@ document.addEventListener('click', (event) => {
     if (backendEnabled) void backendApi.logout().catch(() => clearApiSession());
     localStorage.removeItem(STORAGE.session);
     renderAccountButton();
-    renderCalculator();
+    renderPricing();
     renderCatalog(false);
     renderAccountPage();
     return;
@@ -4141,10 +3518,8 @@ document.addEventListener('click', (event) => {
   if (accountPriceProduct?.dataset.accountPriceProduct) {
     const product = visibleProducts().find((item) => item.id === accountPriceProduct.dataset.accountPriceProduct);
     if (product) {
-      selectedProductId = product.id;
-      renderCalculator();
-      renderCatalog(false);
-      window.location.hash = 'calculator';
+      window.location.hash = 'catalog';
+      openProductDialog(product.id);
     }
     return;
   }
@@ -4340,7 +3715,7 @@ document.addEventListener('click', (event) => {
     if (backendEnabled) void backendApi.logout().catch(() => clearApiSession());
     localStorage.removeItem(STORAGE.session);
     renderAccountButton();
-    renderCalculator();
+    renderPricing();
     renderCatalog(false);
     window.location.hash = 'admin';
     renderAdmin();
@@ -4369,47 +3744,6 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Home') next = 0;
     if (event.key === 'End') next = topics.length - 1;
     topics[next]?.focus();
-    return;
-  }
-
-  const productPickerTrigger = target.closest<HTMLButtonElement>('[data-product-picker-trigger]');
-  if (productPickerTrigger) {
-    const picker = productPickerTrigger.closest<HTMLElement>('[data-product-picker]');
-    if (picker && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault();
-      openProductPicker(picker, true);
-      return;
-    }
-    if (picker && event.key === 'Escape' && picker.classList.contains('is-open')) {
-      event.preventDefault();
-      closeProductPicker(picker, true);
-      return;
-    }
-  }
-
-  const productPickerOption = target.closest<HTMLButtonElement>('[data-product-picker-value]');
-  if (productPickerOption) {
-    const picker = productPickerOption.closest<HTMLElement>('[data-product-picker]');
-    const options = Array.from(picker?.querySelectorAll<HTMLButtonElement>('[data-product-picker-value]') ?? []);
-    const current = options.indexOf(productPickerOption);
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (picker) closeProductPicker(picker, true);
-      return;
-    }
-    if (event.key === 'Tab') {
-      if (picker) closeProductPicker(picker);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !options.length) return;
-    event.preventDefault();
-    let next = current;
-    if (event.key === 'ArrowDown') next = (current + 1) % options.length;
-    if (event.key === 'ArrowUp') next = (current - 1 + options.length) % options.length;
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = options.length - 1;
-    options[next]?.focus();
-    options[next]?.scrollIntoView({ block: 'nearest' });
     return;
   }
 
@@ -4682,7 +4016,7 @@ async function hydrateFromBackend(): Promise<void> {
 function refreshClientPriceSurfaces(): void {
   renderAccountButton();
   renderCatalog(false);
-  renderCalculator();
+  renderPricing();
   renderAccountPage();
 }
 
@@ -4714,11 +4048,10 @@ window.setInterval(() => {
 
 renderCatalog(true);
 window.setTimeout(() => renderCatalog(false), 460);
-renderCalculator();
+renderPricing();
 renderAccountButton();
 syncRoute();
 initializeRevealAnimations();
-updateFoldLab(false);
 void hydrateFromBackend();
 
 if ('serviceWorker' in navigator && window.location.protocol === 'https:') {

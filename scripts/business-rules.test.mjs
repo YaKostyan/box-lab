@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analyzeFit,
   DEFAULT_PARTNER_MARKUP,
   faqItems,
-  fitsWithRotation,
+  supportTopics,
   MAX_QUANTITY,
   products,
   publicUnitPrice,
@@ -39,30 +38,11 @@ test('узгоджена інформація про доставку збере
   assert.match(delivery.answer, /уточнити з менеджером/);
 });
 
-test('підбір дозволяє поворот предмета', () => {
-  assert.equal(
-    fitsWithRotation(
-      { length: 100, width: 165, height: 30 },
-      { length: 165, width: 100, height: 30 },
-    ),
-    true,
-  );
-  assert.equal(
-    fitsWithRotation(
-      { length: 166, width: 101, height: 31 },
-      { length: 165, width: 100, height: 30 },
-    ),
-    false,
-  );
-});
-
-test('запас у підборі рахується з кожного боку й не видає замалу коробку як придатну', () => {
-  const item = { length: 170, width: 110, height: 45 };
-  const box = { length: 178, width: 115, height: 48 };
-  const exact = analyzeFit(item, box, 0);
-  const withMargin = analyzeFit(item, box, 5);
-  assert.equal(exact.fits, true);
-  assert.deepEqual(exact.clearancesPerSide, [4, 2.5, 1.5]);
-  assert.equal(withMargin.fits, false);
-  assert.deepEqual(withMargin.deficitsPerSide, [1, 2.5, 3.5]);
+test('помічник не веде до прибраних розділів калькулятора й підбору', () => {
+  for (const topic of supportTopics) {
+    assert.ok(!['#fit', '#calculator'].includes(topic.actionHref), topic.id);
+  }
+  for (const text of [...faqItems, ...supportTopics].map((item) => item.answer)) {
+    assert.doesNotMatch(text, /калькулятор/i);
+  }
 });

@@ -206,3 +206,67 @@ test('logout revokes the bearer session', async () => {
   const me = await request('/api/auth/me', { token: clientToken });
   assert.equal(me.response.status, 401);
 });
+
+test('password and phone changes require the current password and revoke other sessions', async () => {
+  const registration = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Безпека', phone: '+380501112233', password: 'first-pass-1' },
+  });
+  assert.equal(registration.response.status, 201);
+  const tokenA = registration.payload.token;
+  const second = await request('/api/auth/login', { method: 'POST', body: { phone: '+380501112233', password: 'first-pass-1' } });
+  const tokenB = second.payload.token;
+
+  const withoutCurrent = await request('/api/auth/me', { method: 'PATCH', token: tokenA, body: { password: 'second-pass-2' } });
+  assert.equal(withoutCurrent.response.status, 403);
+  const wrongCurrent = await request('/api/auth/me', {
+    method: 'PATCH',
+    token: tokenA,
+    body: { password: 'second-pass-2', currentPassword: 'nope-nope' },
+  });
+  assert.equal(wrongCurrent.response.status, 403);
+  const phoneWithoutCurrent = await request('/api/auth/me', { method: 'PATCH', token: tokenA, body: { phone: '+380509998877' } });
+  assert.equal(phoneWithoutCurrent.response.status, 403);
+
+  const changed = await request('/api/auth/me', {
+    method: 'PATCH',
+    token: tokenA,
+    body: { password: 'second-pass-2', currentPassword: 'first-pass-1' },
+  });
+  assert.equal(changed.response.status, 200);
+  assert.equal((await request('/api/auth/me', { token: tokenA })).response.status, 200);
+  assert.equal((await request('/api/auth/me', { token: tokenB })).response.status, 401);
+
+  const oldLogin = await request('/api/auth/login', { method: 'POST', body: { phone: '+380501112233', password: 'first-pass-1' } });
+  assert.equal(oldLogin.response.status, 401);
+  const newLogin = await request('/api/auth/login', { method: 'POST', body: { phone: '+380501112233', password: 'second-pass-2' } });
+  assert.equal(newLogin.response.status, 200);
+});
+
+test('unknown phone and wrong password return the same error', async () => {
+  const unknown = await request('/api/auth/login', { method: 'POST', body: { phone: '+380931234567', password: 'whatever-1' } });
+  const wrong = await request('/api/auth/login', { method: 'POST', body: { phone: '+380501112233', password: 'whatever-1' } });
+  assert.equal(unknown.response.status, 401);
+  assert.equal(wrong.response.status, 401);
+  assert.deepEqual(unknown.payload, wrong.payload);
+});
+
+test('non-object JSON bodies are rejected and security headers are set', async () => {
+  const arrayBody = await request('/api/quote', { method: 'POST', body: [] });
+  assert.equal(arrayBody.response.status, 400);
+  const nullBody = await fetch(`${baseUrl}/api/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'null' });
+  assert.equal(nullBody.status, 400);
+  const health = await request('/api/health');
+  assert.equal(health.response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(health.response.headers.get('x-frame-options'), 'DENY');
+  assert.match(health.response.headers.get('content-security-policy'), /default-src 'none'/);
+});
+
+test('production refuses default or short admin passwords', () => {
+  for (const adminPassword of ['admin123', 'change-this-before-production', 'short-pass']) {
+    assert.throws(
+      () => createApp({ nodeEnv: 'production', databasePath: ':memory:', adminPassword }),
+      /ADMIN_PASSWORD/,
+    );
+  }
+});
