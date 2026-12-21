@@ -1,7 +1,7 @@
 {
   "name": "ToffiPacks",
   "short_name": "ToffiPacks",
-  "description": "Підбір коробок за внутрішніми розмірами та розрахунок вартості тиражу.",
+  "description": "Самозбірні коробки за точними внутрішніми розмірами.",
   "lang": "uk-UA",
   "start_url": "./",
   "display": "standalone",

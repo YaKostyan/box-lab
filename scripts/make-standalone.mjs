@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +29,26 @@ const bundledJavascript = javascript
   .replace(/<\/script/gi, '<\\/script');
 const bundledScript = `<script type="module">${bundledJavascript}</script>`;
 
+// Автономний файл містить inline-скрипт і стилі: дозволяємо рівно їх через sha256, без 'unsafe-inline'.
+const sha256 = (value) => `'sha256-${createHash('sha256').update(value, 'utf8').digest('base64')}'`;
+const builtPolicy = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"\s*\/?>/);
+if (!builtPolicy) throw new Error('Content-Security-Policy meta was not found in dist/index.html.');
+const builtPolicyText = builtPolicy[1].replaceAll('&#39;', "'").replaceAll('&quot;', '"');
+const connectSource = builtPolicyText.match(/connect-src ([^;]*)/)?.[1] ?? "'none'";
+const standalonePolicy = [
+  "default-src 'none'",
+  `script-src ${sha256(bundledJavascript)}`,
+  `style-src ${sha256(css)} https://fonts.googleapis.com`,
+  'font-src https://fonts.gstatic.com',
+  'img-src data:',
+  `connect-src ${connectSource.replace("'self'", '').trim() || "'none'"}`,
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
 html = html
+  .replace(builtPolicy[0], () => `<meta http-equiv="Content-Security-Policy" content="${standalonePolicy}" />`)
   .replace(stylesheetTag[0], () => bundledStylesheet)
   .replace(scriptTag[0], () => bundledScript)
   .replace(/href="\.\/favicon\.svg"/, () => `href="${faviconData}"`)

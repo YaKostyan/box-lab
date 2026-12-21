@@ -1,4 +1,4 @@
-const CACHE_NAME = 'toffipacks-shell-v2';
+const CACHE_NAME = 'toffipacks-shell-v3';
 const CORE_ASSETS = ['./', './index.html', './toffipacks-logo.webp', './favicon.svg'];
 
 self.addEventListener('install', (event) => {
