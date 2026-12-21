@@ -1,7 +1,7 @@
 import './styles.css';
 import { ApiRequestError, backendApi, backendEnabled, clearApiSession, hasApiSession, type ApiAccount, type ApiOrder, type ApiProduct } from './api';
 import {
-  DEFAULT_PARTNER_MARKUP,
+  articleLabel,
   faqItems,
   formatMoney,
   MAX_QUANTITY,
@@ -11,7 +11,7 @@ import {
   publicUnitPrice,
   supportTopics,
   unitPrice,
-  WHOLESALE_FROM,
+  PRICE_LIST_VERSION,
   type Dimensions,
   type Product,
 } from './data';
@@ -64,6 +64,7 @@ interface OrderStatusEntry {
 interface OrderItem {
   productId: string;
   productNumber: string;
+  productArticle?: string;
   dimensions: Dimensions;
   quantity: number;
   unitPrice: number;
@@ -99,14 +100,14 @@ const CONTACTS = {
 } as const;
 
 const PRODUCT_NUMBER_PATTERN = /^[\p{L}\p{N}._-]+$/u;
+const PRODUCT_ARTICLE_PATTERN = /^[\p{L}\p{N}._/-]{1,40}$/u;
 
 const now = new Date().toISOString();
+// Лише для автономного демо: тестовий постійний клієнт отримує ціни на 10% нижчі за прайс.
+const DEMO_PARTNER_DISCOUNT = 0.9;
 const defaultPersonalPrices = (): Record<string, number> =>
   Object.fromEntries(
-    seedProducts.map((product) => [
-      product.id,
-      Math.round((product.basePrice + DEFAULT_PARTNER_MARKUP) * 100) / 100,
-    ]),
+    seedProducts.map((product) => [product.id, Math.round(product.basePrice * DEMO_PARTNER_DISCOUNT * 100) / 100]),
   );
 
 const seedAccounts: Account[] = [
@@ -118,7 +119,7 @@ const seedAccounts: Account[] = [
     password: 'admin123',
     role: 'admin',
     partner: false,
-    fixedMarkup: DEFAULT_PARTNER_MARKUP,
+    fixedMarkup: 0,
     productPrices: {},
     createdAt: now,
   },
@@ -130,7 +131,7 @@ const seedAccounts: Account[] = [
     password: 'client123',
     role: 'client',
     partner: true,
-    fixedMarkup: DEFAULT_PARTNER_MARKUP,
+    fixedMarkup: 0,
     productPrices: defaultPersonalPrices(),
     createdAt: now,
   },
@@ -164,6 +165,33 @@ function initializeStorage(): void {
 }
 
 initializeStorage();
+
+// Одноразово переносимо новий прайс у вже збережений каталог демо, не чіпаючи власні товари менеджера.
+function applyPriceListToStoredCatalog(): void {
+  const key = 'toffipacks-price-list-version';
+  if (localStorage.getItem(key) === PRICE_LIST_VERSION) return;
+  const seedById = new Map(seedProducts.map((product) => [product.id, product]));
+  const stored = readStorage<ManagedProduct[]>(STORAGE.products, []);
+  if (Array.isArray(stored)) {
+    writeStorage(
+      STORAGE.products,
+      stored.map((product) => {
+        const seed = product && seedById.get(product.id);
+        return seed ? { ...product, basePrice: seed.basePrice, article: seed.article, updatedAt: now } : product;
+      }),
+    );
+  }
+  const storedAccounts = readStorage<Account[]>(STORAGE.accounts, []);
+  if (Array.isArray(storedAccounts)) {
+    writeStorage(
+      STORAGE.accounts,
+      storedAccounts.map((account) => (account?.id === 'account-partner' ? { ...account, productPrices: defaultPersonalPrices() } : account)),
+    );
+  }
+  localStorage.setItem(key, PRICE_LIST_VERSION);
+}
+
+applyPriceListToStoredCatalog();
 LEGACY_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
 
 if (backendEnabled) {
@@ -380,9 +408,13 @@ function sizeCountLabel(count: number): string {
   return `${count} розмірів`;
 }
 
-function priceTypeLabel(quantity: number, account: Account | null, product: Product): string {
-  if (personalUnitPrice(product, account) !== null) return 'Персональна ціна';
-  return quantity >= WHOLESALE_FROM ? 'Оптова ціна' : 'Роздрібна ціна';
+function priceTypeLabel(account: Account | null, product: Product): string {
+  return personalUnitPrice(product, account) !== null ? 'Персональна ціна' : 'Ціна за прайсом';
+}
+
+function articleMarkup(article: string | undefined, className: string): string {
+  const label = articleLabel(article);
+  return label ? `<span class="${className}">${escapeHtml(label)}</span>` : '';
 }
 
 function boxDiagram(product: Product, compact = false): string {
@@ -570,7 +602,7 @@ function storefrontTemplate(): string {
           </div>
           <dl class="hero__facts">
             <div><dt id="hero-product-count">${visibleProducts().length}</dt><dd>готових розмірів</dd></div>
-            <div><dt>Опт</dt><dd>від 1 000 штук</dd></div>
+            <div><dt>1 ціна</dt><dd>для будь-якого тиражу</dd></div>
             <div><dt>Своя</dt><dd>ціна постійним клієнтам</dd></div>
           </dl>
         </div>
@@ -694,7 +726,7 @@ function storefrontTemplate(): string {
           <article class="business-card reveal">
             <span class="business-card__number">02</span>
             <h3>Великі тиражі</h3>
-            <p>Від 1 000 штук діє оптова ціна, а постійним клієнтам менеджер призначає персональну.</p>
+            <p>Ціна за штуку однакова для будь-якого тиражу, а постійним клієнтам менеджер призначає персональну.</p>
           </article>
           <article class="business-card business-card--accent reveal">
             <span class="business-card__number">03</span>
@@ -1008,8 +1040,6 @@ const catalogCount = document.querySelector<HTMLParagraphElement>('#catalog-coun
 
 function productCard(product: Product): string {
   const account = currentAccount();
-  const retail = publicUnitPrice(product, 1);
-  const wholesale = publicUnitPrice(product, WHOLESALE_FROM);
   const partner = personalUnitPrice(product, account);
   return `
     <article
@@ -1018,7 +1048,7 @@ function productCard(product: Product): string {
     >
       <div class="product-card__head">
         <span class="product-card__number">№${escapeHtml(product.number)}</span>
-        <span class="product-card__size-label">внутрішній розмір</span>
+        ${articleMarkup(product.article, 'product-card__article') || '<span class="product-card__size-label">внутрішній розмір</span>'}
       </div>
       <div class="product-card__visual">${boxDiagram(product, true)}</div>
       <h3>${dimensionText(product.dimensions)}</h3>
@@ -1026,10 +1056,7 @@ function productCard(product: Product): string {
         ${
           partner !== null
             ? `<div class="partner-price"><span>Твоя ціна</span><strong>${formatMoney(partner)}<small>/шт.</small></strong></div>`
-            : `
-              <div><span>1–999 шт.</span><strong>${formatMoney(retail)}</strong></div>
-              <div><span>від 1000 шт.</span><strong>${formatMoney(wholesale)}</strong></div>
-            `
+            : `<div class="product-card__price"><span>Ціна за 1 шт.</span><strong>${formatMoney(publicUnitPrice(product))}</strong></div>`
         }
       </div>
       <span class="button button--card product-card__cta" aria-hidden="true">Детальніше</span>
@@ -1045,7 +1072,7 @@ function productCard(product: Product): string {
 
 function productDialogContent(product: Product): string {
   const account = currentAccount();
-  const calculatedUnit = unitPrice(product, selectedQuantity, account);
+  const calculatedUnit = unitPrice(product, account);
   const total = calculatedUnit * selectedQuantity;
   return `
     <div class="product-modal">
@@ -1061,8 +1088,8 @@ function productDialogContent(product: Product): string {
         <h2 id="product-dialog-title">${dimensionText(product.dimensions)}</h2>
 
         <div class="product-modal__rules">
-          <div><span>1–999 шт.</span><strong>${formatMoney(publicUnitPrice(product, 1))} / шт.</strong></div>
-          <div><span>від 1 000 шт.</span><strong>${formatMoney(publicUnitPrice(product, WHOLESALE_FROM))} / шт.</strong></div>
+          <div><span>Ціна за прайсом</span><strong>${formatMoney(publicUnitPrice(product))} / шт.</strong></div>
+          <div><span>${product.article ? 'Артикул' : 'Номер'}</span><strong>${escapeHtml(product.article || `№${product.number}`)}</strong></div>
         </div>
 
         <div class="quantity-block quantity-block--modal">
@@ -1081,7 +1108,7 @@ function productDialogContent(product: Product): string {
         </div>
 
         <div class="product-modal__total" aria-live="polite">
-          <div><span id="modal-price-tier">${priceTypeLabel(selectedQuantity, account, product)}</span><strong id="modal-unit-price">${formatMoney(calculatedUnit)} / шт.</strong></div>
+          <div><span id="modal-price-tier">${priceTypeLabel(account, product)}</span><strong id="modal-unit-price">${formatMoney(calculatedUnit)} / шт.</strong></div>
           <div><span>Весь тираж</span><strong id="modal-total">${formatMoney(total)}</strong></div>
         </div>
 
@@ -1099,13 +1126,13 @@ function updateProductDialog(): void {
   const product = visibleProducts().find((item) => item.id === activeProductDialogId);
   if (!product) return;
   const account = currentAccount();
-  const calculatedUnit = unitPrice(product, selectedQuantity, account);
+  const calculatedUnit = unitPrice(product, account);
   const quantityInput = dialog.querySelector<HTMLInputElement>('#modal-quantity-input');
   if (quantityInput) quantityInput.value = String(selectedQuantity);
   const quantityOutput = dialog.querySelector<HTMLOutputElement>('#modal-quantity-output');
   if (quantityOutput) quantityOutput.value = `${selectedQuantity.toLocaleString('uk-UA')} шт.`;
   const tier = dialog.querySelector<HTMLElement>('#modal-price-tier');
-  if (tier) tier.textContent = priceTypeLabel(selectedQuantity, account, product);
+  if (tier) tier.textContent = priceTypeLabel(account, product);
   const unit = dialog.querySelector<HTMLElement>('#modal-unit-price');
   if (unit) unit.textContent = `${formatMoney(calculatedUnit)} / шт.`;
   const total = dialog.querySelector<HTMLElement>('#modal-total');
@@ -1418,7 +1445,7 @@ function renderCart(): void {
     .map((item) => {
       const product = visibleProducts().find((candidate) => candidate.id === item.productId);
       if (!product) return '';
-      const price = unitPrice(product, item.quantity, account);
+      const price = unitPrice(product, account);
       const lineTotal = price * item.quantity;
       cartTotal += lineTotal;
       return `
@@ -1426,7 +1453,7 @@ function renderCart(): void {
           <div class="cart-item__index">№${escapeHtml(product.number)}</div>
           <div class="cart-item__info">
             <strong>${dimensionText(product.dimensions)}</strong>
-            <span>${formatMoney(price)} / шт.</span>
+            <span>${articleLabel(product.article) ? `${escapeHtml(articleLabel(product.article))} · ` : ''}${formatMoney(price)} / шт.</span>
           </div>
           <label class="cart-item__quantity">
             <span>Кількість</span>
@@ -1610,7 +1637,7 @@ function accountPageContent(): string {
                             <div class="account-order__items">
                               ${order.items
                                 .map(
-                                  (item) => `<span><b>№${escapeHtml(item.productNumber)}</b> ${dimensionText(item.dimensions)} · ${item.quantity.toLocaleString('uk-UA')} шт.</span>`,
+                                  (item) => `<span><b>№${escapeHtml(item.productNumber)}</b>${item.productArticle ? ` ${escapeHtml(articleLabel(item.productArticle))}` : ''} · ${dimensionText(item.dimensions)} · ${item.quantity.toLocaleString('uk-UA')} шт.</span>`,
                                 )
                                 .join('')}
                             </div>
@@ -1891,7 +1918,7 @@ async function handleRegister(form: HTMLFormElement): Promise<void> {
     password: String(formData.get('password') ?? ''),
     role: 'client',
     partner: false,
-    fixedMarkup: DEFAULT_PARTNER_MARKUP,
+    fixedMarkup: 0,
     productPrices: {},
     createdAt: new Date().toISOString(),
   };
@@ -1931,16 +1958,17 @@ async function submitRequest(form: HTMLFormElement): Promise<void> {
   const orderItems: OrderItem[] = storedCart.flatMap((cartItem) => {
     const product = visibleProducts().find((candidate) => candidate.id === cartItem.productId);
     if (!product) return [];
-    const calculatedUnit = unitPrice(product, cartItem.quantity, account);
+    const calculatedUnit = unitPrice(product, account);
     return [
       {
         productId: product.id,
         productNumber: product.number,
+        productArticle: product.article,
         dimensions: product.dimensions,
         quantity: cartItem.quantity,
         unitPrice: calculatedUnit,
         total: calculatedUnit * cartItem.quantity,
-        priceType: priceTypeLabel(cartItem.quantity, account, product),
+        priceType: priceTypeLabel(account, product),
       },
     ];
   });
@@ -2248,7 +2276,7 @@ function adminOrderCard(order: Order): string {
           .map(
             (item) => `
               <div>
-                <span>№${escapeHtml(item.productNumber)}</span>
+                <span>№${escapeHtml(item.productNumber)}${item.productArticle ? ` · ${escapeHtml(articleLabel(item.productArticle))}` : ''}</span>
                 <strong>${dimensionText(item.dimensions)}</strong>
                 <small>${item.quantity.toLocaleString('uk-UA')} шт. · ${formatMoney(item.unitPrice)} / шт.</small>
                 <b>${formatMoney(item.total)}</b>
@@ -2318,7 +2346,7 @@ function adminKanbanCard(order: Order): string {
       <details class="kanban-card__details">
         <summary>Склад і нотатки <span aria-hidden="true">+</span></summary>
         <div class="kanban-card__items">
-          ${order.items.map((item) => `<p><span>№${escapeHtml(item.productNumber)} · ${dimensionText(item.dimensions)}</span><strong>${item.quantity.toLocaleString('uk-UA')} шт.</strong></p>`).join('')}
+          ${order.items.map((item) => `<p><span>№${escapeHtml(item.productNumber)}${item.productArticle ? ` · ${escapeHtml(articleLabel(item.productArticle))}` : ''} · ${dimensionText(item.dimensions)}</span><strong>${item.quantity.toLocaleString('uk-UA')} шт.</strong></p>`).join('')}
         </div>
         ${order.comment ? `<p class="kanban-card__comment">${escapeHtml(order.comment)}</p>` : ''}
         <label class="kanban-card__note">
@@ -2431,8 +2459,8 @@ function clientProductPricesMarkup(client: Account): string {
                 <small>${product.active ? 'Доступна на сайті' : 'Прихована в каталозі'}</small>
               </span>
               <span class="client-product-price__public">
-                <small>Звичайна / оптова</small>
-                <strong>${formatMoney(publicUnitPrice(product, 1))} / ${formatMoney(publicUnitPrice(product, WHOLESALE_FROM))}</strong>
+                <small>Ціна за прайсом</small>
+                <strong>${formatMoney(publicUnitPrice(product))}</strong>
               </span>
               <span class="client-product-price__field">
                 <small>Ціна клієнта</small>
@@ -2525,8 +2553,8 @@ function adminProductList(): string {
             <h3>${dimensionText(product.dimensions)}</h3>
             <p>${escapeHtml(product.name)}</p>
             <dl>
-              <div><dt>1–999 шт.</dt><dd>${formatMoney(publicUnitPrice(product, 1))}</dd></div>
-              <div><dt>від 1000 шт.</dt><dd>${formatMoney(publicUnitPrice(product, WHOLESALE_FROM))}</dd></div>
+              <div><dt>Ціна за 1 шт.</dt><dd>${formatMoney(publicUnitPrice(product))}</dd></div>
+              <div><dt>Артикул</dt><dd>${escapeHtml(product.article || '—')}</dd></div>
             </dl>
             <div class="admin-product-card__actions">
               <button class="button button--primary button--small" type="button" data-edit-product="${escapeHtml(product.id)}">Редагувати</button>
@@ -2765,6 +2793,7 @@ function productEditorMarkup(product?: ManagedProduct): string {
         <input type="hidden" name="productId" value="${escapeHtml(model.id)}" />
         <div class="admin-editor-grid admin-editor-grid--identity">
           <label class="field"><span>Номер *</span><input class="input" name="number" value="${escapeHtml(model.number)}" maxlength="20" required /></label>
+          <label class="field"><span>Артикул</span><input class="input" name="article" value="${escapeHtml(model.article ?? '')}" maxlength="40" placeholder="Напр. 294" /></label>
           <label class="field"><span>Назва</span><input class="input" name="name" value="${escapeHtml(model.name)}" placeholder="Самозбірна коробка" /></label>
         </div>
         <fieldset class="admin-editor-fieldset">
@@ -2776,8 +2805,8 @@ function productEditorMarkup(product?: ManagedProduct): string {
           </div>
         </fieldset>
         <div class="admin-editor-grid admin-editor-grid--price">
-          <label class="field"><span>Базова ціна, грн *</span><input class="input" name="basePrice" type="number" min="0.01" max="10000" step="0.01" value="${model.basePrice}" required /></label>
-          <div class="admin-editor-price-preview"><span>На сайті зараз</span><strong>${formatMoney(publicUnitPrice(model, 1))}</strong><small>опт: ${formatMoney(publicUnitPrice(model, WHOLESALE_FROM))}</small></div>
+          <label class="field"><span>Ціна за 1 шт., грн *</span><input class="input" name="basePrice" type="number" min="0.01" max="10000" step="0.01" value="${model.basePrice}" required /></label>
+          <div class="admin-editor-price-preview"><span>На сайті</span><strong>${formatMoney(publicUnitPrice(model))}</strong><small>для будь-якої кількості</small></div>
         </div>
         <label class="checkbox admin-editor-active"><input name="active" type="checkbox"${model.active ? ' checked' : ''} /><span>Показувати товар у каталозі</span></label>
         <div class="form-status" data-product-form-status aria-live="polite"></div>
@@ -2823,6 +2852,14 @@ async function handleAdminProductSave(form: HTMLFormElement): Promise<void> {
     }
     return;
   }
+  const article = String(data.get('article') ?? '').trim();
+  if (article && !PRODUCT_ARTICLE_PATTERN.test(article)) {
+    if (status) {
+      status.className = 'form-status is-error';
+      status.textContent = 'В артикулі можна використовувати до 40 літер, цифр, крапку, дефіс, косу риску та підкреслення.';
+    }
+    return;
+  }
   if (stored.some((product) => product.number.toLocaleLowerCase('uk-UA') === number.toLocaleLowerCase('uk-UA') && product.id !== productId)) {
     if (status) {
       status.className = 'form-status is-error';
@@ -2844,6 +2881,7 @@ async function handleAdminProductSave(form: HTMLFormElement): Promise<void> {
     id,
     number,
     name: String(data.get('name') ?? '').trim() || `Самозбірна коробка №${number}`,
+    article: String(data.get('article') ?? '').trim(),
     dimensions: {
       length: Number(data.get('length')),
       width: Number(data.get('width')),
@@ -2860,6 +2898,7 @@ async function handleAdminProductSave(form: HTMLFormElement): Promise<void> {
         : await backendApi.createProduct({
             number: updated.number,
             name: updated.name,
+            article: updated.article,
             dimensions: updated.dimensions,
             basePrice: updated.basePrice,
             sourceQuantity: updated.sourceQuantity,
@@ -2910,15 +2949,18 @@ function downloadText(filename: string, value: string, type: string): void {
 }
 
 function csvCell(value: string | number | boolean): string {
-  const text = String(value);
+  let text = String(value);
+  // Захист від CSV-ін’єкції формул під час відкриття файлу в Excel чи Google Таблицях.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[;"\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function productsCsv(): string {
-  const header = ['number', 'name', 'length', 'width', 'height', 'basePrice', 'active'];
+  const header = ['number', 'article', 'name', 'length', 'width', 'height', 'basePrice', 'active'];
   const rows = catalogItems().map((product) =>
     [
       product.number,
+      product.article ?? '',
       product.name,
       product.dimensions.length,
       product.dimensions.width,
@@ -3066,8 +3108,10 @@ function importedProducts(csv: string): ManagedProduct[] {
     const numeric = (name: string): number => Number(value(name).replace(',', '.'));
     const dimensions = { length: numeric('length'), width: numeric('width'), height: numeric('height') };
     const basePrice = numeric('basePrice');
+    const article = 'article' in position ? value('article').replace(/^'/, '') : undefined;
     if (
       !PRODUCT_NUMBER_PATTERN.test(number) ||
+      (article !== undefined && article !== '' && !PRODUCT_ARTICLE_PATTERN.test(article)) ||
       !Object.values(dimensions).every((side) => Number.isFinite(side) && side > 0) ||
       !Number.isFinite(basePrice) ||
       basePrice <= 0
@@ -3081,6 +3125,7 @@ function importedProducts(csv: string): ManagedProduct[] {
       id: existing?.id ?? `box-${number.toLocaleLowerCase('uk-UA').replace(/[^a-zа-яіїєґ0-9]+/giu, '-')}-${Date.now().toString(36)}`,
       number,
       name: value('name') || existing?.name || `Самозбірна коробка №${number}`,
+      article: article ?? existing?.article,
       dimensions,
       basePrice,
       active: !['false', '0', 'ні', 'no'].includes(activeValue),
@@ -3107,6 +3152,7 @@ async function handleProductImport(input: HTMLInputElement): Promise<void> {
           await backendApi.createProduct({
             number: product.number,
             name: product.name,
+            article: product.article,
             dimensions: product.dimensions,
             basePrice: product.basePrice,
             sourceQuantity: product.sourceQuantity,
@@ -3835,11 +3881,8 @@ document.addEventListener('input', (event) => {
   if (target instanceof HTMLInputElement && target.name === 'basePrice' && target.closest('#admin-product-form')) {
     const basePrice = Number(target.value) || 0;
     const model = { ...selectedProduct(), basePrice };
-    const preview = target.closest('form')?.querySelector<HTMLElement>('.admin-editor-price-preview');
-    const retail = preview?.querySelector<HTMLElement>('strong');
-    const wholesale = preview?.querySelector<HTMLElement>('small');
-    if (retail) retail.textContent = formatMoney(publicUnitPrice(model, 1));
-    if (wholesale) wholesale.textContent = `опт: ${formatMoney(publicUnitPrice(model, WHOLESALE_FROM))}`;
+    const preview = target.closest('form')?.querySelector<HTMLElement>('.admin-editor-price-preview strong');
+    if (preview) preview.textContent = formatMoney(publicUnitPrice(model));
   }
 });
 
@@ -3907,14 +3950,6 @@ document.addEventListener('change', (event) => {
     const account = storedAccounts.find((item) => item.id === target.dataset.partnerToggle);
     if (account) {
       account.partner = target.checked;
-      if (account.partner && !Object.keys(account.productPrices ?? {}).length) {
-        account.productPrices = Object.fromEntries(
-          catalogItems().map((product) => [
-            product.id,
-            Math.round((product.basePrice + DEFAULT_PARTNER_MARKUP) * 100) / 100,
-          ]),
-        );
-      }
       if (account.partner) expandedClientPriceIds.add(account.id);
       writeStorage(STORAGE.accounts, storedAccounts);
       if (backendEnabled) {

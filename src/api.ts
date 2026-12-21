@@ -41,6 +41,7 @@ export interface ApiProduct {
   id: string;
   number: string;
   name: string;
+  article?: string;
   dimensions: { length: number; width: number; height: number };
   basePrice: number;
   sourceQuantity?: number;
@@ -52,6 +53,7 @@ export interface ApiProduct {
 export interface ApiOrderItem {
   productId: string;
   productNumber: string;
+  productArticle?: string;
   dimensions: { length: number; width: number; height: number };
   quantity: number;
   unitPrice: number;

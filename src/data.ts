@@ -8,7 +8,10 @@ export interface Product {
   id: string;
   number: string;
   name: string;
+  /** Артикул із прайсу, наприклад «294». */
+  article?: string;
   dimensions: Dimensions;
+  /** Кінцева ціна за 1 шт. з прайс-листа, однакова для будь-якої кількості. */
   basePrice: number;
   sourceQuantity?: number;
 }
@@ -19,104 +22,113 @@ export interface PartnerAccount {
 }
 
 export const MAX_QUANTITY = 50_000;
-export const WHOLESALE_FROM = 1_000;
-export const RETAIL_MARKUP = 2;
-export const WHOLESALE_MARKUP = 1;
-export const DEFAULT_PARTNER_MARKUP = 0.5;
+/** Версія прайс-листа: при зміні сайт і сервер одноразово оновлюють ціни та артикули стандартних коробок. */
+export const PRICE_LIST_VERSION = '2026-12-toffipacks';
 
 export const products: Product[] = [
   {
     id: 'box-301',
     number: '301',
+    article: '294',
     name: 'Самозбірна коробка №301',
     dimensions: { length: 165, width: 100, height: 30 },
-    basePrice: 5,
+    basePrice: 7.4,
     sourceQuantity: 1000,
   },
   {
     id: 'box-302',
     number: '302',
+    article: '233',
     name: 'Самозбірна коробка №302',
     dimensions: { length: 130, width: 130, height: 50 },
-    basePrice: 7,
+    basePrice: 9.2,
     sourceQuantity: 800,
   },
   {
     id: 'box-303',
     number: '303',
+    article: '053',
     name: 'Самозбірна коробка №303',
     dimensions: { length: 190, width: 150, height: 100 },
-    basePrice: 17,
+    basePrice: 19.25,
     sourceQuantity: 800,
   },
   {
     id: 'box-304',
     number: '304',
+    article: '163',
     name: 'Самозбірна коробка №304',
     dimensions: { length: 230, width: 150, height: 35 },
-    basePrice: 11,
+    basePrice: 12.68,
     sourceQuantity: 800,
   },
   {
     id: 'box-305',
     number: '305',
+    article: '114',
     name: 'Самозбірна коробка №305',
     dimensions: { length: 160, width: 85, height: 110 },
-    basePrice: 6.5,
+    basePrice: 8.8,
   },
   {
     id: 'box-306',
     number: '306',
+    article: '269',
     name: 'Самозбірна коробка №306',
     dimensions: { length: 145, width: 145, height: 40 },
-    basePrice: 6.5,
+    basePrice: 8.8,
     sourceQuantity: 1000,
   },
   {
     id: 'box-307',
     number: '307',
+    article: '277',
     name: 'Самозбірна коробка №307',
     dimensions: { length: 280, width: 180, height: 100 },
-    basePrice: 18,
+    basePrice: 20.48,
     sourceQuantity: 500,
   },
   {
     id: 'box-308',
     number: '308',
+    article: '066',
     name: 'Самозбірна коробка №308',
     dimensions: { length: 250, width: 180, height: 40 },
-    basePrice: 12,
+    basePrice: 14.35,
     sourceQuantity: 800,
   },
   {
     id: 'box-309',
     number: '309',
+    article: '136',
     name: 'Самозбірна коробка №309',
     dimensions: { length: 210, width: 150, height: 50 },
-    basePrice: 11,
+    basePrice: 14.35,
     sourceQuantity: 900,
   },
   {
     id: 'box-310',
     number: '310',
+    article: '067',
     name: 'Самозбірна коробка №310',
     dimensions: { length: 260, width: 260, height: 50 },
-    basePrice: 15,
+    basePrice: 17.2,
     sourceQuantity: 600,
   },
   {
     id: 'box-311',
     number: '311',
+    article: '253',
     name: 'Самозбірна коробка №311',
     dimensions: { length: 370, width: 170, height: 100 },
-    basePrice: 17,
+    basePrice: 19.25,
   },
   {
     id: 'box-101',
     number: '101',
     name: 'Самозбірна коробка №101',
     dimensions: { length: 178, width: 115, height: 48 },
-    basePrice: 4,
+    basePrice: 6.8,
     sourceQuantity: 800,
   },
 ];
@@ -145,7 +157,7 @@ export const faqItems = [
   {
     question: 'Чи працюєте ви з малим і великим бізнесом?',
     answer:
-      'Так. Можна почати з невеликої партії або замовити регулярний великий тираж. Від 1 000 штук діє оптова ціна, а постійним клієнтам менеджер призначає персональну.',
+      'Так. Можна почати з невеликої партії або замовити регулярний великий тираж. Ціна за штуку однакова для будь-якого тиражу, а постійним клієнтам менеджер призначає персональну.',
   },
   {
     question: 'Чи робите коробки під індивідуальний запит?',
@@ -175,7 +187,7 @@ export const supportTopics: SupportTopic[] = [
     id: 'calculate-price',
     question: 'Як дізнатися ціну?',
     answer:
-      'Ціна за штуку вказана в картці кожної коробки: окремо до 999 штук і від 1 000 штук. Постійним клієнтам менеджер призначає персональну ціну.',
+      'Ціна за штуку вказана в картці кожної коробки й однакова для будь-якої кількості. Постійним клієнтам менеджер призначає персональну ціну.',
     actionLabel: 'Дивитися ціни',
     actionHref: '#catalog',
   },
@@ -222,18 +234,17 @@ export function formatMoney(value: number): string {
   }).format(value);
 }
 
-export function publicUnitPrice(product: Product, quantity: number): number {
-  return product.basePrice + (quantity >= WHOLESALE_FROM ? WHOLESALE_MARKUP : RETAIL_MARKUP);
+export function publicUnitPrice(product: Product): number {
+  return product.basePrice;
 }
 
-export function unitPrice(
-  product: Product,
-  quantity: number,
-  account?: PartnerAccount | null,
-): number {
-  const personalPrice = personalUnitPrice(product, account);
-  if (personalPrice !== null) return personalPrice;
-  return publicUnitPrice(product, quantity);
+export function articleLabel(article?: string | null): string {
+  const value = String(article ?? '').trim();
+  return value ? `Арт. ${value}` : '';
+}
+
+export function unitPrice(product: Product, account?: PartnerAccount | null): number {
+  return personalUnitPrice(product, account) ?? publicUnitPrice(product);
 }
 
 export function personalUnitPrice(

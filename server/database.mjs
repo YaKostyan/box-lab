@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { products as seedProducts } from '../src/data.ts';
+import { PRICE_LIST_VERSION, products as seedProducts } from '../src/data.ts';
 import { createId, hashPassword } from './security.mjs';
 
 const SCHEMA = `
@@ -12,6 +12,7 @@ PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY,
   number TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  article TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   length_mm INTEGER NOT NULL CHECK (length_mm > 0),
   width_mm INTEGER NOT NULL CHECK (width_mm > 0),
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
   product_number TEXT NOT NULL,
+  product_article TEXT NOT NULL DEFAULT '',
   length_mm INTEGER NOT NULL,
   width_mm INTEGER NOT NULL,
   height_mm INTEGER NOT NULL,
@@ -114,33 +116,54 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_log(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDatabase({ path, adminPhone, adminPassword }) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  addMissingColumns(db);
   seedCatalog(db);
   seedAdmin(db, adminPhone, adminPassword);
-  migrateLegacyPartnerPrices(db);
+  applyPriceList(db);
   return db;
 }
 
-function migrateLegacyPartnerPrices(db) {
+// Бази, створені до появи артикулів, отримують нові колонки без втрати даних.
+function addMissingColumns(db) {
+  const ensure = (table, column, definition) => {
+    const exists = db.prepare(`PRAGMA table_info(${table})`).all().some((info) => info.name === column);
+    if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+  ensure('products', 'article', "TEXT NOT NULL DEFAULT ''");
+  ensure('order_items', 'product_article', "TEXT NOT NULL DEFAULT ''");
+}
+
+// Одноразово застосовує поточний прайс-лист (ціни й артикули) до стандартних коробок.
+// Власні товари менеджера не змінюються; повторний запуск із тією ж версією нічого не робить.
+function applyPriceList(db) {
+  const applied = db.prepare("SELECT value FROM app_meta WHERE key = 'price_list_version'").get();
+  if (applied?.value === PRICE_LIST_VERSION) return;
   const now = new Date().toISOString();
-  db.prepare(`
-    INSERT OR IGNORE INTO account_product_prices (account_id, product_id, unit_price, updated_at)
-    SELECT accounts.id, products.id, ROUND(products.base_price + accounts.fixed_markup, 2), ?
-    FROM accounts
-    CROSS JOIN products
-    WHERE accounts.partner = 1
-      AND accounts.disabled_at IS NULL
-      AND products.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM account_product_prices existing
-        WHERE existing.account_id = accounts.id
-      )
-  `).run(now);
+  const update = db.prepare('UPDATE products SET base_price = ?, article = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL');
+  transaction(db, () => {
+    let updated = 0;
+    for (const product of seedProducts) {
+      updated += Number(update.run(product.basePrice, product.article ?? '', now, product.id).changes);
+    }
+    db.prepare(`
+      INSERT INTO app_meta (key, value, updated_at) VALUES ('price_list_version', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(PRICE_LIST_VERSION, now);
+    db.prepare('INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details_json, created_at) VALUES (NULL, ?, ?, ?, ?, ?)')
+      .run('apply_price_list', 'product', 'catalog', JSON.stringify({ version: PRICE_LIST_VERSION, updated }), now);
+  });
 }
 
 function seedCatalog(db) {
@@ -149,14 +172,15 @@ function seedCatalog(db) {
   const now = new Date().toISOString();
   const insert = db.prepare(`
     INSERT INTO products
-      (id, number, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      (id, number, article, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
   `);
   transaction(db, () => {
     for (const product of seedProducts) {
       insert.run(
         product.id,
         product.number,
+        product.article ?? '',
         product.name,
         product.dimensions.length,
         product.dimensions.width,

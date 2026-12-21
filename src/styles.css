@@ -1141,6 +1141,14 @@ svg {
   font-weight: 700;
 }
 
+.product-card__article {
+  color: var(--brown);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .product-card__visual {
   height: 245px;
   display: grid;
@@ -1190,6 +1198,13 @@ svg {
 .product-card__prices small {
   margin-left: 3px;
   font-size: 9px;
+}
+
+.product-card__prices .product-card__price {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .product-card__prices .partner-price {

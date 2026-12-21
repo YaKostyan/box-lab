@@ -7,9 +7,6 @@ import { createId, createSessionToken, hashPassword, hashToken, verifyPassword }
 const ORDER_STATUSES = new Set(['Нова', 'У роботі', 'Уточнення', 'Підтверджена', 'Закрита']);
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_QUANTITY = 50_000;
-const WHOLESALE_FROM = 1_000;
-const RETAIL_MARKUP = 2;
-const WHOLESALE_MARKUP = 1;
 const RATE_LIMIT_MAX_KEYS = 50_000;
 const KNOWN_WEAK_ADMIN_PASSWORDS = new Set(['admin123', 'change-this-before-production']);
 // Хеш для порівняння, коли акаунта не існує: вирівнює час відповіді й не видає, які номери зареєстровані.
@@ -216,9 +213,9 @@ export function createApp(overrides = {}) {
         const now = new Date().toISOString();
         try {
           db.prepare(`
-            INSERT INTO products (id, number, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(id, product.number, product.name, product.length, product.width, product.height, product.basePrice, product.sourceQuantity, product.active ? 1 : 0, now, now);
+            INSERT INTO products (id, number, article, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(id, product.number, product.article, product.name, product.length, product.width, product.height, product.basePrice, product.sourceQuantity, product.active ? 1 : 0, now, now);
         } catch (error) {
           if (String(error).includes('UNIQUE')) throw new ApiError(409, 'Товар із таким номером уже існує.', 'product_exists');
           throw error;
@@ -238,9 +235,9 @@ export function createApp(overrides = {}) {
         const now = new Date().toISOString();
         try {
           db.prepare(`
-            UPDATE products SET number = ?, name = ?, length_mm = ?, width_mm = ?, height_mm = ?, base_price = ?, source_quantity = ?, active = ?, updated_at = ?
+            UPDATE products SET number = ?, article = ?, name = ?, length_mm = ?, width_mm = ?, height_mm = ?, base_price = ?, source_quantity = ?, active = ?, updated_at = ?
             WHERE id = ?
-          `).run(product.number, product.name, product.length, product.width, product.height, product.basePrice, product.sourceQuantity, product.active ? 1 : 0, now, id);
+          `).run(product.number, product.article, product.name, product.length, product.width, product.height, product.basePrice, product.sourceQuantity, product.active ? 1 : 0, now, id);
         } catch (error) {
           if (String(error).includes('UNIQUE')) throw new ApiError(409, 'Товар із таким номером уже існує.', 'product_exists');
           throw error;
@@ -512,8 +509,11 @@ function validateProduct(body) {
   const dimensions = body.dimensions ?? {};
   const number = requiredText(body.number, 'Номер', 1, 20);
   if (!/^[\p{L}\p{N}._-]+$/u.test(number)) throw new ApiError(400, 'Некоректний номер товару.', 'invalid_product_number');
+  const article = optionalText(body.article, 40);
+  if (article && !/^[\p{L}\p{N}._/-]+$/u.test(article)) throw new ApiError(400, 'Некоректний артикул товару.', 'invalid_product_article');
   return {
     number,
+    article,
     name: optionalText(body.name, 160) || `Самозбірна коробка №${number}`,
     length: Math.round(numberBetween(dimensions.length, 1, 2000, 'Довжина')),
     width: Math.round(numberBetween(dimensions.width, 1, 2000, 'Ширина')),
@@ -543,6 +543,7 @@ function mapProduct(row) {
   return {
     id: row.id,
     number: row.number,
+    article: row.article || undefined,
     name: row.name,
     dimensions: { length: row.length_mm, width: row.width_mm, height: row.height_mm },
     basePrice: row.base_price,
@@ -656,16 +657,17 @@ function calculateItems(db, rawItems, account) {
     const quantity = Math.round(numberBetween(raw.quantity, 1, MAX_QUANTITY, 'Кількість'));
     const personalPrice = getPersonalPrice?.get(account.id, product.id)?.unit_price;
     const hasPersonalPrice = Number.isFinite(personalPrice) && personalPrice > 0;
-    const publicMarkup = quantity >= WHOLESALE_FROM ? WHOLESALE_MARKUP : RETAIL_MARKUP;
-    const unitPrice = money(hasPersonalPrice ? personalPrice : product.base_price + publicMarkup);
+    // base_price — кінцева ціна з прайс-листа, однакова для будь-якої кількості.
+    const unitPrice = money(hasPersonalPrice ? personalPrice : product.base_price);
     return {
       productId: product.id,
       productNumber: product.number,
+      productArticle: product.article || '',
       dimensions: { length: product.length_mm, width: product.width_mm, height: product.height_mm },
       quantity,
       unitPrice,
       total: money(unitPrice * quantity),
-      priceType: hasPersonalPrice ? 'Персональна ціна' : quantity >= WHOLESALE_FROM ? 'Оптова ціна' : 'Роздрібна ціна',
+      priceType: hasPersonalPrice ? 'Персональна ціна' : 'Ціна за прайсом',
     };
   });
 }
@@ -681,11 +683,11 @@ function createOrder(db, input) {
     `).run(id, createdAt, input.customerName, input.phone, input.company, input.comment, input.accountId, total);
     const insertItem = db.prepare(`
       INSERT INTO order_items
-        (order_id, product_id, product_number, length_mm, width_mm, height_mm, quantity, unit_price, total, price_type)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (order_id, product_id, product_number, product_article, length_mm, width_mm, height_mm, quantity, unit_price, total, price_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const item of input.items) {
-      insertItem.run(id, item.productId, item.productNumber, item.dimensions.length, item.dimensions.width, item.dimensions.height, item.quantity, item.unitPrice, item.total, item.priceType);
+      insertItem.run(id, item.productId, item.productNumber, item.productArticle, item.dimensions.length, item.dimensions.width, item.dimensions.height, item.quantity, item.unitPrice, item.total, item.priceType);
     }
     db.prepare("INSERT INTO order_status_history (order_id, status, at, actor_id) VALUES (?, 'Нова', ?, ?)").run(id, createdAt, input.accountId);
   });
@@ -721,6 +723,7 @@ function selectOrders(db, filters = {}, includeManager = false, includeDeleted =
     items: getItems.all(row.id).map((item) => ({
       productId: item.product_id,
       productNumber: item.product_number,
+      productArticle: item.product_article || undefined,
       dimensions: { length: item.length_mm, width: item.width_mm, height: item.height_mm },
       quantity: item.quantity,
       unitPrice: item.unit_price,
@@ -743,14 +746,14 @@ function resetProducts(db) {
       if (!seedIds.has(row.id)) db.prepare('UPDATE products SET active = 0, deleted_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
     }
     const upsert = db.prepare(`
-      INSERT INTO products (id, number, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at, deleted_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)
-      ON CONFLICT(id) DO UPDATE SET number = excluded.number, name = excluded.name, length_mm = excluded.length_mm,
+      INSERT INTO products (id, number, article, name, length_mm, width_mm, height_mm, base_price, source_quantity, active, created_at, updated_at, deleted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)
+      ON CONFLICT(id) DO UPDATE SET number = excluded.number, article = excluded.article, name = excluded.name, length_mm = excluded.length_mm,
         width_mm = excluded.width_mm, height_mm = excluded.height_mm, base_price = excluded.base_price,
         source_quantity = excluded.source_quantity, active = 1, updated_at = excluded.updated_at, deleted_at = NULL
     `);
     for (const product of seedProducts) {
-      upsert.run(product.id, product.number, product.name, product.dimensions.length, product.dimensions.width, product.dimensions.height, product.basePrice, product.sourceQuantity ?? null, now, now);
+      upsert.run(product.id, product.number, product.article ?? '', product.name, product.dimensions.length, product.dimensions.width, product.dimensions.height, product.basePrice, product.sourceQuantity ?? null, now, now);
     }
   });
 }
